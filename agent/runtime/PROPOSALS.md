@@ -20,6 +20,7 @@
 - 复用现有提案、不可变版本、候选关联和请求表，无需 migration。提案为 `draft`；准备器本身不写 `approvals` 或发布 `jobs`；独立公开确认接口复用这两张既有表。
 - `POST /api/candidates/:id/proposals` 接收 `request_id`、`candidate_version`、`snapshot_revision` 和可选 `regenerate`、`release_scope`；执行范围不是发布授权。服务端核对当前 main/部署/索引、规范摘要、本人核对与目标归属。
 - 相同请求 ID 核对输入摘要并返回既有结果。超时或中断先查结果，不自动再次计费；进行中的会话租约阻止并发编辑和旧结果提交。
+- 来源核对按候选版本、目标文章身份/正文和规范契约比较；普通代码更新或其他文章的正文更新不单独触发重新确认。旧记录从准确历史快照推导依据，无法证明则保持需核对。原始来源摘要、核对时间和版本不改写；已有提案及发布批准仍受原有准确提交约束。
 - `GET /api/candidates/:id/proposals` 返回最新版本；带 `request_id` 只读核对请求结果。`GET /api/proposals/:id?version=N` 返回不可变版本、完整 before/after 及审阅状态，`/export?version=N` 私有导出 JSON。
 - 所有 API 沿用 Owner JWT、同源边界与写标记；响应 `private, no-store`。私人 envelope 不送公共 reader iframe、GitHub 或 CI artifact；Owner 公开确认后仅构造允许公开的文章投影。历史版本可查看，不代表仍可发布。
 - `publication.review_note` 把文体、候选版本和编辑说明一起绑定到提案摘要。`publication` 只是未来拟公开范围，不是已获得授权。

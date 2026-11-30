@@ -85,9 +85,12 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
   requireValue(candidate.status === 'ready' && placement.review_is_current && evidence && ['official', 'paper', 'experience'].includes(evidence.kind), 409, 'proposal_evidence_required');
   const article = snapshot.articles.find(a => a.id === placement.article?.id && a.primary_domain === placement.domain?.id);
   requireValue(article && /^[a-z0-9][a-z0-9_-]*\.md$/.test(article.file), 409, 'proposal_existing_article_required');
+  const attestation = JSON.parse(candidate.placement_json).review;
   const draftDigest = await sha256(canonical({title: candidate.title, markdown: candidate.draft_markdown,
-    article_id: article.id, primary_domain: article.primary_domain, snapshot_revision: snapshot.revision}));
-  requireValue(draftDigest === evidence.content_digest && draftDigest === JSON.parse(candidate.placement_json).review.draft_digest, 409, 'proposal_evidence_required');
+    article_id: article.id, primary_domain: article.primary_domain, snapshot_revision: attestation.snapshot_revision}));
+  requireValue(draftDigest === evidence.content_digest && draftDigest === attestation.draft_digest &&
+    evidence.revision === attestation.snapshot_revision && evidence.metadata.candidate_version === candidate.version &&
+    evidence.metadata.verification === 'owner_attested', 409, 'proposal_evidence_required');
   const config = modelConfiguration(env); requireValue(config.ready, 409, 'proposal_model_required');
   const catalog = (await db.prepare("SELECT id,title FROM knowledge_candidates WHERE owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 30").bind(owner).all()).results;
   const input = proposalInput({files, candidate, evidence, article, snapshot, catalog});

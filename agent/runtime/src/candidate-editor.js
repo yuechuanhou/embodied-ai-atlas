@@ -54,11 +54,11 @@ export function createCandidateEditor({get, api, announce, onSaved, onPrepare, i
       get('candidate-architecture-reviewed').checked = false;
       get('candidate-reference').value = detail.evidence?.reference || placement.source_draft?.reference || ''; get('candidate-supports').value = detail.evidence?.metadata.supports || placement.source_draft?.supports || '';
       get('candidate-confirm').checked = !!detail.evidence && c.placement_view.review_is_current;
-      get('candidate-source-details').open = !detail.evidence;
-      get('candidate-source-summary').textContent = detail.evidence && c.placement_view.review_is_current ? '来源已记录 · 无变化时直接复用' : '补充一次来源 · 尚未核实';
+      get('candidate-source-details').open = !get('candidate-confirm').checked;
+      get('candidate-source-summary').textContent = get('candidate-confirm').checked ? '来源已记录 · 相关依据未变，直接复用' : detail.evidence ? '来源已保留 · 请重新核对适用范围' : '补充一次来源 · 尚未核实';
       if (!detail.evidence && !placement.source_draft?.reference && detail.suggested_references?.length) {get('candidate-reference').value = detail.suggested_references[0];}
       get('candidate-version').textContent = '私人候选 v' + c.version + ' · 当前知识 ' + (detail.snapshot_revision?.slice(0, 8) || '尚未同步') +
-        (c.placement_view.source_is_current ? '' : ' · 原始依据已变化，请对照原文核对');
+        (c.placement_view.review_is_current ? ' · 来源核对仍有效' : placement.review ? ' · 相关入库依据需重新核对' : '');
       get('candidate-export').href = '/api/candidates/' + c.id + '/export?version=' + c.version;
       get('candidate-fields').hidden = false; preview();
     } catch (e) {error(e);}

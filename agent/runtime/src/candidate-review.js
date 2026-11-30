@@ -1,5 +1,6 @@
 import {canonical, epoch, exactKeys, hex40, requireValue, sha256, text, uid} from './common.js';
-import {candidateView} from './session-view.js';
+import {candidateViews} from './session-view.js';
+import {reviewBasis} from './review-basis.js';
 import {architectureDiscussion, organizationView} from './candidate-organization.js';
 
 export const candidateStatuses = {captured: '已记录', researching: '待查证', drafting: '整理中', ready: '已整理 · 待正式提案', dismissed: '暂不采用'};
@@ -17,7 +18,7 @@ export async function candidateDetail(db, candidate, snapshot) {
   const references = [...new Set([...messages.map(m => m.body), candidate.draft_markdown].join('\n').match(/https:\/\/[^\s<>\[\]()]+/gu) || [])].filter(value => {
     try {const url = new URL(value); return !url.username && !url.password && value.length <= 2000;} catch {return false;}
   }).slice(0, 5);
-  return {suggested_references: references, candidate: candidateView(candidate, snapshot), evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
+  return {suggested_references: references, candidate: (await candidateViews(db, [candidate], snapshot))[0], evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
     snapshot_revision: snapshot?.revision || null,
     domains: (snapshot?.domains || []).filter(d => !d.auxiliary).map(d => ({id: d.id, title: d.name || d.title || d.id})),
     articles: (snapshot?.articles || []).map(a => ({id: a.id, title: a.title, primary_domain: a.primary_domain}))};
@@ -69,14 +70,15 @@ export async function saveCandidate({db, owner, candidate, body, snapshot, sync}
   if (body.source_draft) placement.source_draft = body.source_draft;
   if (body.evidence) delete placement.source_draft;
   delete placement.organization_resolution;
-  if (body.architecture_reviewed) placement.organization_resolution = {snapshot_revision: snapshot.revision, candidate_version: body.version + 1,
+  if (body.architecture_reviewed) placement.organization_resolution = {snapshot_revision: snapshot.revision, basis: reviewBasis(placement, snapshot), candidate_version: body.version + 1,
     primary_domain: body.primary_domain, article_id: body.article_id};
   if (body.status === 'ready') requireValue(!organizationView(placement, snapshot, body.version + 1).blocks_proposal, 409, 'candidate_architecture_review_required');
   const statements = [], evidence = body.evidence, sourceId = evidence ? uid() : null;
   if (evidence) {
     const digest = await sha256(canonical({title: body.title.trim(), markdown: body.draft_markdown,
       article_id: body.article_id, primary_domain: body.primary_domain, snapshot_revision: snapshot.revision}));
-    placement.review = {source_id: sourceId, draft_digest: digest, snapshot_revision: snapshot.revision, candidate_version: body.version + 1};
+    placement.review = {source_id: sourceId, draft_digest: digest, snapshot_revision: snapshot.revision,
+      candidate_version: body.version + 1, basis: reviewBasis(placement, snapshot)};
   }
   // Conditional evidence inserts follow the CAS update in the same transaction.
   // A failed CAS writes nothing; a lost response cannot duplicate a review.
@@ -100,7 +102,7 @@ export async function exportCandidate(db, candidate, snapshot, version) {
     '- 状态：' + candidateStatuses[candidate.status], '- Primary Domain：' + (placement.domain?.title || '待归类'),
     '- 目标文章：' + (placement.article ? '[' + placement.article.title + '](' + placement.article.url + ')' : '待正式提案决定'),
     '- 候选版本：v' + candidate.version, '- 原始知识快照：' + (candidate.source_revision || '未知'),
-    '- 本人核对：' + (checked ? '已对照 ' + placement.snapshot_revision + ' 核对本版草稿；不代表 Agent 已检索外部来源' : '尚未核对或依据版本已变化'), '',
+    '- 本人核对：' + (checked ? '本版草稿、来源范围及相关入库依据的核对仍有效；不代表 Agent 已检索外部来源' : '尚未核对或相关入库依据需要重新核对'), '',
     '## 整理正文', '', candidate.draft_markdown, '', '## 私人核对记录', '',
     ...(evidence ? ['- 类型：' + evidence.kind, '- 参考：' + evidence.reference, '- 支持结论与适用条件：' + evidence.metadata.supports] : ['尚无本人确认的来源或工程经验。']), '',
     ...(placement.organization.advice || placement.organization.status !== 'fits' ? [architectureDiscussion(candidate, placement.organization), ''] : []),
