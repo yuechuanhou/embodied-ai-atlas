@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Read-only plan or update code while preserving existing private configuration
+        description: Read-only plan or update code and verify the approved five-minute publication schedule
         type: choice
         options: [plan, deploy]
         default: plan

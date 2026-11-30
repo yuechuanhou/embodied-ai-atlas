@@ -34,7 +34,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     requireValue(approval && approval.revoked_at === null && approval.created_at <= epoch() && approval.expires_at > epoch() &&
       approval.proposal_id === proposal.proposal_id && approval.proposal_version === proposal.proposal_version &&
       approval.patch_digest === proposal.patch_digest && approval.base_commit === proposal.base_commit &&
-      approval.contract_digest === proposal.contract_digest && approval.release_scope === 'open_pr', 409, 'publication_approval_expired');
+      approval.contract_digest === proposal.contract_digest && approval.release_scope === proposal.publication.release_scope && approval.release_scope === (row.input.release_scope || 'open_pr'), 409, 'publication_approval_expired');
     const current = await env.DB.prepare('SELECT version,status FROM jobs WHERE id=? AND owner_id=?').bind(row.id, owner).first();
     requireValue(current?.version === row.version && current.status === 'running', 409, 'publication_task_changed');
   }
@@ -81,11 +81,52 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       await save(env.DB, row, row.result, {status: 'blocked', error: code}).catch(() => {});
     }
   }
+  async function deployment(env, row) {
+    const snapshot = await synchronize(env, true), sync = await syncRow(env.DB), revision = row.result.merge_sha;
+    if (sync.error_code) return {row, state: 'deploying'};
+    if (sync.repo_head !== revision) return {row, state: 'deployment_changed'};
+    if (snapshot?.revision !== revision || sync.published_revision !== revision) return {row, state: 'deploying'};
+    const target = snapshot.articles.find(a => 'content/' + a.file === row.input.public.file.path);
+    requireValue(target?.content_digest === row.input.public.file.after_sha256, 409, 'publication_index_mismatch');
+    row = await save(env.DB, row, {...row.result, phase: 'indexed'}, {status: 'succeeded', milestone: 'indexed'});
+    return {row, state: 'published'};
+  }
+  async function release(env, c, initial, api) {
+    let row = initial;
+    const claimed = await env.DB.prepare("UPDATE jobs SET status='running',version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND status='succeeded' RETURNING *")
+      .bind(epoch(), row.id, row.owner_id, row.version).first();
+    if (!claimed) return {row, state: 'creating'};
+    row = parse(claimed);
+    try {
+      const {detail} = await context(env, row.owner_id, row.input.proposal_id, row.input.version, true);
+      await allowed(env, row.owner_id, detail.proposal, row, c);
+      requireValue(row.input.release_scope === 'merge_and_deploy', 409, 'publication_release_scope_required');
+      row = await save(env.DB, row, {...row.result, pending_action: 'merge'});
+      const revision = await api.merge(row.input.public, row.result.pr, () => allowed(env, row.owner_id, detail.proposal, row, c));
+      row = await save(env.DB, row, {...row.result, phase: 'merged', merge_sha: revision, pending_action: null}, {status: 'succeeded', milestone: 'merged'});
+      return deployment(env, row);
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : 'publication_outcome_unknown';
+      const result = code === 'publication_merge_not_ready' ? {...row.result, pending_action: null} : row.result;
+      row = await save(env.DB, row, result, {status: code === 'publication_merge_not_ready' ? 'succeeded' : 'blocked', error: code});
+      return {row, state: row.result.pending_action ? 'outcome_unknown' : code};
+    }
+  }
   async function refresh(env, c, row) {
     if (!c || row.input.configuration_digest !== await sha256(canonical(c))) return {row, state: 'configuration_changed'};
     if (row.status === 'running' && row.updated_at > epoch() - 120) return {row, state: 'creating'};
     try {
       const api = await github.connect(env, c), p = row.input.public;
+      if (row.result.phase === 'indexed') return {row, state: 'published'};
+      if (row.result.phase === 'merged') return deployment(env, row);
+      if (row.result.pending_action === 'merge') {
+        const revision = await api.merged(p, row.result.pr);
+        if (!revision) return {row, state: 'outcome_unknown'};
+        const adopted = await env.DB.prepare("UPDATE jobs SET result_json=?,status='succeeded',milestone='merged',error_code=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? RETURNING *")
+          .bind(canonical({...row.result, phase: 'merged', merge_sha: revision, pending_action: null}), epoch(), row.id, row.owner_id, row.version).first();
+        requireValue(adopted, 409, 'publication_task_changed');
+        return deployment(env, parse(adopted));
+      }
       if (row.result.pending_action) {
         const head = await api.branch(p.branch); let result = row.result;
         if (result.pending_action === 'branch' && head === p.base_commit) result = {...result, phase: 'branch_created', pending_action: null};
@@ -103,7 +144,8 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       }
       if (row.result.pr) {
         const pr = await api.status(p, row.result.pr);
-        row = await save(env.DB, row, {...row.result, pr}, {status: 'succeeded', milestone: pr.checks === 'passed' ? 'checks_passed' : 'pr_open'});
+        row = await save(env.DB, row, {...row.result, pr}, {status: 'succeeded', milestone: pr.checks === 'passed' ? 'checks_passed' : 'pr_open', error: ['failed','closed','base_changed'].includes(pr.checks) ? 'publication_' + pr.checks : null});
+        if (pr.checks === 'passed' && row.input.release_scope === 'merge_and_deploy') return release(env, c, row, api);
         return {row, state: pr.checks};
       }
       return {row, state: row.error_code || (row.status === 'running' ? 'outcome_unknown' : 'awaiting_resume')};
@@ -126,17 +168,18 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       resumable = !!a && a.revoked_at === null && a.expires_at > epoch();
     }
     return {enabled: !!config, status: state, stale: detail.stale, preview,
-      binding: binding(detail.proposal), resume_available: resumable, merge_available: false,
-      ...(row ? {job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
+      binding: binding(detail.proposal), release_scope: detail.proposal.publication.release_scope, resume_available: resumable, merge_available: false,
+      ...(row ? {merge_revision: row.result.merge_sha || null, job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
   }
   async function start(env, owner, id, body) {
-    const fields = ['version','patch_digest','public_digest','technical_reviewed','editorial_reviewed','public_scope_confirmed','resume'];
+    const fields = ['version','patch_digest','public_digest','technical_reviewed','editorial_reviewed','public_scope_confirmed','resume','release_scope'];
     requireValue(exactKeys(body, fields) && Number.isSafeInteger(body.version) && body.version > 0 &&
       body.technical_reviewed === true && body.editorial_reviewed === true && body.public_scope_confirmed === true &&
       (body.resume === undefined || typeof body.resume === 'boolean'), 400, 'publication_review_required');
     const c = publicationConfiguration(env); requireValue(c, 409, 'publication_not_configured');
     const {snapshot, detail} = await context(env, owner, id, body.version, true), proposal = detail.proposal;
     requireValue(!detail.stale && proposal.patch_digest === body.patch_digest, 409, 'publication_basis_changed');
+    requireValue((body.release_scope || 'open_pr') === proposal.publication.release_scope, 400, 'publication_release_scope_required');
     const preview = await publicProjection(detail, snapshot);
     requireValue(preview.public_digest === body.public_digest, 409, 'publication_scope_changed');
     let row = await rowFor(env.DB, owner, proposal);
@@ -153,7 +196,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     requireValue(reviewed.candidate.placement_view.review_is_current && reviewed.evidence && candidate.status === 'ready', 409, 'proposal_evidence_required');
     const now = epoch(), jobId = uid(), approvalId = uid(), key = await jobKey(owner, proposal);
     const input = {proposal_id: id, version: body.version, patch_digest: proposal.patch_digest,
-      configuration_digest: await sha256(canonical(c)), public: preview};
+      release_scope: proposal.publication.release_scope, configuration_digest: await sha256(canonical(c)), public: preview};
     try {
       await env.DB.batch([
         // The existing assertion table is FK-bound to runtime_requests. Both
@@ -162,8 +205,8 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
           .bind(jobId, owner, candidate.session_id, key, now, now),
         env.DB.prepare("INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM knowledge_candidates WHERE id=? AND owner_id=? AND version=? AND status='ready') AND NOT EXISTS(SELECT 1 FROM proposal_versions WHERE proposal_id=? AND owner_id=? AND proposal_version>?) AND EXISTS(SELECT 1 FROM runtime_sync WHERE id=1 AND repo_head=? AND published_revision=? AND error_code IS NULL AND lock_token IS NULL) AND (SELECT COUNT(*) FROM jobs WHERE owner_id=? AND kind='publish' AND created_at>=?)<10 THEN 1 ELSE 0 END")
           .bind(jobId, candidate.id, owner, detail.review.candidate_version, id, owner, body.version, proposal.base_commit, proposal.base_commit, owner, now - 86400),
-        env.DB.prepare("INSERT INTO approvals(id,proposal_id,proposal_version,owner_id,patch_digest,base_commit,contract_digest,release_scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'open_pr',?,?)")
-          .bind(approvalId, id, body.version, owner, proposal.patch_digest, proposal.base_commit, proposal.contract_digest, now, now + 900),
+        env.DB.prepare("INSERT INTO approvals(id,proposal_id,proposal_version,owner_id,patch_digest,base_commit,contract_digest,release_scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(approvalId, id, body.version, owner, proposal.patch_digest, proposal.base_commit, proposal.contract_digest, proposal.publication.release_scope, now, now + (proposal.publication.release_scope === 'merge_and_deploy' ? 3600 : 900)),
         env.DB.prepare("INSERT INTO jobs(id,owner_id,kind,approval_id,idempotency_key,execution_id,status,milestone,input_json,result_json,created_at,updated_at) VALUES(?,?,'publish',?,?,?,'queued','approved',?,?,?,?)")
           .bind(jobId, owner, approvalId, key, preview.branch, canonical(input), canonical({phase: 'approved', pending_action: null}), now, now),
         env.DB.prepare('DELETE FROM runtime_commit_guards WHERE request_id=?').bind(jobId),
@@ -178,7 +221,36 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     await execute(env, c, owner, proposal, row);
     return read(env, owner, id, body.version);
   }
-  return {read, start, async route({request, env, owner, pathname, searchParams}) {
+  async function scheduled(env) {
+    const c = publicationConfiguration(env); if (!c) return;
+    // One bounded job per tick. Legacy open_pr jobs never enter this route.
+    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (created_at>? AND error_code IS NULL AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
+      .bind(epoch() - 3600).first();
+    if (row) await refresh(env, c, parse(row));
+  }
+  return {read, start, scheduled, async route({request, env, owner, pathname, searchParams}) {
+    const scopeRoute = pathname.match(/^\/api\/proposals\/([a-f0-9-]{36})\/release-scope$/);
+    if (scopeRoute) {
+      requireValue(request.method === 'POST', 405, 'method_not_allowed');
+      const body = await readJSONRequest(request);
+      requireValue(exactKeys(body, ['version','patch_digest','release_scope']) && Number.isSafeInteger(body.version) && body.version > 0 &&
+        ['open_pr','merge_and_deploy'].includes(body.release_scope), 400, 'publication_release_scope_required');
+      const {detail} = await context(env, owner, scopeRoute[1], body.version, true), p = detail.proposal;
+      requireValue(!detail.stale && p.patch_digest === body.patch_digest && !await rowFor(env.DB, owner, p), 409, 'publication_basis_changed');
+      if (p.publication.release_scope === body.release_scope) return json({version: p.proposal_version});
+      const next = {...p, proposal_version: p.proposal_version + 1, publication: {...p.publication, release_scope: body.release_scope}};
+      delete next.patch_digest; next.patch_digest = await sha256(canonical(next));
+      // Private scope selection creates an immutable version, never an approval
+      // or model call. An existing public task cannot be upgraded this way.
+      const saved = await env.DB.batch([
+        env.DB.prepare("INSERT INTO proposal_versions(proposal_id,proposal_version,owner_id,schema_version,patch_digest,base_commit,contract_digest,release_scope,envelope_json,created_at) SELECT ?,?,?,1,?,?,?,?,?,? WHERE (SELECT MAX(proposal_version) FROM proposal_versions WHERE proposal_id=? AND owner_id=?)=?")
+          .bind(p.proposal_id, next.proposal_version, owner, next.patch_digest, p.base_commit, p.contract_digest, body.release_scope, canonical(next), epoch(), p.proposal_id, owner, p.proposal_version),
+        env.DB.prepare('INSERT INTO proposal_candidates(proposal_id,proposal_version,candidate_id,owner_id) SELECT ?,?,?,? WHERE changes()=1')
+          .bind(p.proposal_id, next.proposal_version, detail.review.candidate_id, owner),
+      ]);
+      requireValue(saved[0].meta.changes === 1, 409, 'publication_basis_changed');
+      return json({version: next.proposal_version});
+    }
     const match = pathname.match(/^\/api\/proposals\/([a-f0-9-]{36})\/publication$/);
     if (!match) return null;
     if (request.method === 'GET') {

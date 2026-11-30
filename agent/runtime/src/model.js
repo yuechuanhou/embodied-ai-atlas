@@ -100,20 +100,49 @@ export async function callModel(env, config, input, fetchImpl, output = {}) {
   catch { throw new ApiError(502, 'model_request_incomplete'); }
   requireValue(response.ok, 502, 'model_provider_error');
   const result = JSON.parse(await readText(response, 150_000));
-  let outputText, tokens;
-  if (config.provider === 'openai') {
-    if (result.incomplete_details?.reason === 'max_output_tokens') throw new ApiError(502, 'model_output_truncated');
-    requireValue(result.status === 'completed', 502, 'model_output_incomplete');
-    outputText = result.output?.flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('');
-    tokens = result.usage?.total_tokens;
-  } else {
-    if (result.stop_reason === 'max_tokens') throw new ApiError(502, 'model_output_truncated');
-    if (result.stop_reason === 'refusal') throw new ApiError(502, 'model_refused');
-    if (result.stop_reason === 'model_context_window_exceeded') throw new ApiError(502, 'model_context_limit');
-    requireValue(result.stop_reason === 'end_turn', 502, 'model_output_incomplete');
-    outputText = result.content?.filter(item => item.type === 'text').map(item => item.text).join('');
-    tokens = (result.usage?.input_tokens || 0) + (result.usage?.output_tokens || 0) +
-      (result.usage?.cache_creation_input_tokens || 0) + (result.usage?.cache_read_input_tokens || 0);
+  const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000 ? value : 0;
+  const usage = config.provider === 'anthropic' ? {
+    input_tokens: count(result.usage?.input_tokens), output_tokens: count(result.usage?.output_tokens),
+    cache_creation_input_tokens: count(result.usage?.cache_creation_input_tokens), cache_read_input_tokens: count(result.usage?.cache_read_input_tokens),
+  } : {input_tokens: count(result.usage?.input_tokens), output_tokens: count(result.usage?.output_tokens),
+    cache_creation_input_tokens: 0, cache_read_input_tokens: 0};
+  usage.total_tokens = config.provider === 'openai' ? count(result.usage?.total_tokens) : Object.values(usage).reduce((a, b) => a + b, 0);
+  let outputText;
+  try {
+    if (config.provider === 'openai') {
+      if (result.incomplete_details?.reason === 'max_output_tokens') throw new ApiError(502, 'model_output_truncated');
+      requireValue(result.status === 'completed', 502, 'model_output_incomplete');
+      outputText = result.output?.flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('');
+    } else {
+      if (result.stop_reason === 'max_tokens') throw new ApiError(502, 'model_output_truncated');
+      if (result.stop_reason === 'refusal') throw new ApiError(502, 'model_refused');
+      if (result.stop_reason === 'model_context_window_exceeded') throw new ApiError(502, 'model_context_limit');
+      requireValue(result.stop_reason === 'end_turn', 502, 'model_output_incomplete');
+      outputText = result.content?.filter(item => item.type === 'text').map(item => item.text).join('');
+    }
+    let value;
+    try {value = JSON.parse(outputText);} catch {throw new ApiError(502, 'invalid_model_result');}
+    return {value, tokens: usage.total_tokens, usage};
+  } catch (error) {if (usage.total_tokens > 0) error.modelUsage = usage; throw error;}
+}
+
+// Meter transport results independently of JSON/schema/content validity. Unknown
+// outcomes retain their conservative reservation and are never auto-replayed.
+export async function callMeteredModel({db, owner, requestId, day, reservation, env, config, input, fetchImpl, output}) {
+  const unknown = {status: 'unknown', provider: config.provider, model: env.MODEL_NAME, reserved_tokens: reservation};
+  await db.prepare("UPDATE runtime_requests SET response_json=json_set(COALESCE(response_json,'{}'),'$.model_usage',json(?)) WHERE id=? AND owner_id=?")
+    .bind(canonical(unknown), requestId, owner).run();
+  async function settle(usage) {
+    if (!usage?.total_tokens) return;
+    await db.batch([
+      db.prepare('UPDATE usage_daily SET reserved_tokens=reserved_tokens+? WHERE owner_id=? AND day=?').bind(usage.total_tokens - reservation, owner, day),
+      db.prepare("UPDATE runtime_requests SET response_json=json_set(COALESCE(response_json,'{}'),'$.model_usage',json(?)) WHERE id=? AND owner_id=?")
+        .bind(canonical({...usage, status: 'measured', provider: config.provider, model: env.MODEL_NAME}), requestId, owner),
+    ]);
   }
-  try { return {value: JSON.parse(outputText), tokens}; } catch { throw new ApiError(502, 'invalid_model_result'); }
+  let response;
+  try {response = await callModel(env, config, input, fetchImpl, output);}
+  catch (error) {await settle(error.modelUsage); throw error;}
+  await settle(response.usage);
+  return {...response, usage: response.usage.total_tokens > 0 ? {...response.usage, status: 'measured', provider: config.provider, model: env.MODEL_NAME} : unknown};
 }

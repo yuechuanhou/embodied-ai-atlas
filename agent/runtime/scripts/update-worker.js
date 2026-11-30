@@ -4,6 +4,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 export const WORKER_NAME = 'atlas-agent-private';
+export const RELEASE_SCHEDULE = [{cron: '*/5 * * * *'}];
 const BUNDLE = fileURLToPath(new URL('../../../.preview/private-worker/', import.meta.url));
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000';
 class UpdateError extends Error {}
@@ -46,7 +47,7 @@ export async function updateWorker({mode = 'plan', confirmation = '', env = proc
   async function request(suffix, method = 'GET', body) {
     let response;
     try {response = await fetchImpl(base + suffix, {method, body, redirect: 'error',
-      headers: {Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN}, signal: AbortSignal.timeout(method === 'PUT' ? 60_000 : 20_000)});}
+      headers: {Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN, ...(typeof body === 'string' ? {'Content-Type': 'application/json'} : {})}, signal: AbortSignal.timeout(method === 'PUT' ? 60_000 : 20_000)});}
     catch {throw new UpdateError(method === 'PUT' ? 'deployment_outcome_unknown_review_before_retry' : 'cloudflare_read_failed');}
     requireValue(response.ok, method === 'PUT' ? 'deployment_not_verified_review_before_retry' : 'cloudflare_http_' + response.status);
     let data; try {data = await response.json();} catch {throw new UpdateError('invalid_cloudflare_response_review_before_retry');}
@@ -69,10 +70,10 @@ export async function updateWorker({mode = 'plan', confirmation = '', env = proc
       !settings.tail_consumers?.length && !settings.assets, 'worker_configuration_changed_review_before_update');
     const subdomain = await request(script + '/subdomain'), schedules = await request(script + '/schedules');
     requireValue(typeof subdomain.enabled === 'boolean' && subdomain.previews_enabled === false &&
-      Array.isArray(schedules.schedules) && !schedules.schedules.length, 'worker_entrypoints_changed_review_before_update');
+      Array.isArray(schedules.schedules) && (schedules.schedules.length === 0 || schedules.schedules.length === 1 && schedules.schedules[0].cron === RELEASE_SCHEDULE[0].cron), 'worker_entrypoints_changed_review_before_update');
     return {settings: Object.fromEntries(preserved.filter(k => settings[k] !== undefined).map(k => [k, settings[k]])),
       bindings: [...bindings].sort((a, b) => a.name.localeCompare(b.name)),
-      subdomain: {enabled: subdomain.enabled, previews_enabled: subdomain.previews_enabled}, schedules: schedules.schedules};
+      subdomain: {enabled: subdomain.enabled, previews_enabled: subdomain.previews_enabled}, schedules: schedules.schedules.map(({cron}) => ({cron}))};
   }
   const before = await state(), modules = await bundle();
   requireValue(Array.isArray(modules) && modules.length === 4 && modules[0].name === 'index.js' &&
@@ -81,7 +82,7 @@ export async function updateWorker({mode = 'plan', confirmation = '', env = proc
       (m.name === 'index.js' && m.type === 'application/javascript+module' ||
         /^[a-f0-9]{40}-(workbench-client\.js|site\.css|mark\.svg)$/.test(m.name) && m.type === 'text/plain')), 'invalid_worker_bundle');
   const source = env.GITHUB_SHA;
-  if (mode === 'plan') return {worker: WORKER_NAME, status: 'existing_worker_update_ready', source_revision: source, mutations: false};
+  if (mode === 'plan') return {worker: WORKER_NAME, status: 'existing_worker_update_ready', source_revision: source, mutations: false, publication_schedule: before.schedules.length ? 'already_enabled' : 'enable_five_minute_on_deploy'};
   const form = new FormData();
   // Keep existing bindings by TYPE. Secret values are never read or rewritten.
   form.set('metadata', JSON.stringify({...before.settings, main_module: 'index.js',
@@ -91,8 +92,10 @@ export async function updateWorker({mode = 'plan', confirmation = '', env = proc
   requireValue(digest(before) === digest(await state()), 'worker_configuration_changed_before_upload');
   await request(script, 'PUT', form);
   requireValue(digest(before) === digest(await state()), 'deployment_configuration_changed_review_before_retry');
+  if (!before.schedules.length) await request(script + '/schedules', 'PUT', JSON.stringify(RELEASE_SCHEDULE));
+  requireValue(digest({...before, schedules: RELEASE_SCHEDULE}) === digest(await state()), 'deployment_schedule_not_verified_review_before_retry');
   return {worker: WORKER_NAME, status: 'worker_code_updated_configuration_verified', source_revision: source, mutations: true,
-    preserved: ['bindings', 'model_settings', 'entrypoints', 'schedules'], private_functional_acceptance: 'pending_owner_check'};
+    preserved: ['bindings', 'model_settings', 'entrypoints'], publication_schedule: 'five_minute_verified', private_functional_acceptance: 'pending_owner_check'};
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

@@ -1,10 +1,10 @@
-export function createPublicationPanel({api, onBusy, announce}) {
+export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) {
   let root = null, detail = null, state = null, timer = null, serial = 0, busy = false, uncertain = false;
   const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
   const labels = {not_configured: '公开 PR 身份尚未接入 · 可先审阅', private_review: '私人审阅 · 尚未公开', creating: '正在创建已确认的公开 PR',
     awaiting_resume: '已核对完成的阶段 · 可继续原任务', pending: '公开 PR 已创建 · CI 检查中', passed: 'CI 检查通过 · 待独立确认合并',
     failed: 'CI 未通过 · PR 内容已经公开，尚未上线', outcome_unknown: '执行结果待核对 · 暂不重复创建',
-    closed: '公开 PR 已关闭', base_changed: 'main 已变化 · 需要重新核对', merged_externally: 'PR 已在外部合并 · 部署与索引尚需核对'};
+    closed: '公开 PR 已关闭', base_changed: 'main 已变化 · 需要重新核对', merged_externally: 'PR 已在外部合并 · 部署与索引尚需核对', deploying: '已合并 · 正在核对部署与知识索引', published: '已发布 · 网站与知识索引已更新', deployment_changed: '合并后 main 又有更新 · 请核对最新网站', publication_merge_not_ready: 'GitHub 合并条件尚未就绪 · 等待下次核对'};
   const errors = {publication_review_required: '请先核对技术依据、行文和全部公开内容。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
     publication_scope_changed: '拟公开内容已变化，请重新打开审阅。', publication_reconcile_required: '请先核对已有任务，避免重复创建。',
     publication_not_configured: '创建 PR 的服务身份尚未接入。', publication_approval_expired: '原批准已到期，请保留已完成阶段并重新核对。',
@@ -13,10 +13,9 @@ export function createPublicationPanel({api, onBusy, announce}) {
   const path = () => '/api/proposals/' + detail.proposal.proposal_id + '/publication';
   function render() {
     if (!root) return;
-    const oldChecked = root.querySelector('input')?.checked || false;
-    root.replaceChildren(node('h3', '公开 PR 审阅'), node('p', labels[state?.status] || errors[state?.status] || '任务需要核对，请查看状态。', 'publication-status'));
+    root.replaceChildren(node('h3', '发布这一版'), node('p', labels[state?.status] || errors[state?.status] || '任务需要核对，请查看状态。', 'publication-status'));
     root.setAttribute('aria-busy', String(busy));
-    if (state?.stale) root.append(node('p', '候选、基线或规范已变化；当前版本不可继续创建 PR。', 'dialog-error'));
+    if (state?.stale && !['published','deploying'].includes(state.status)) root.append(node('p', '候选、基线或规范已变化；当前版本不可继续创建 PR。', 'dialog-error'));
     const p = state?.preview;
     if (p) {
       const meta = node('details'); meta.append(node('summary', '拟公开的 PR 与提交信息'));
@@ -28,27 +27,31 @@ export function createPublicationPanel({api, onBusy, announce}) {
     if (pr && /^https:\/\/github\.com\/yuechuanhou\/embodied-ai-atlas\/pull\/[1-9]\d*$/.test(pr.url)) {
       const link = node('a', '查看公开 PR #' + pr.number); link.href = pr.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; root.append(link);
     }
+    const auto = state?.release_scope === 'merge_and_deploy';
     const canCreate = !!p && state.enabled && !state.stale && !state.job_id && !uncertain;
-    let check;
-    if (canCreate) {
-      const label = node('label', '', 'publication-confirm'); check = node('input'); check.type = 'checkbox'; check.checked = oldChecked;
-      check.disabled = busy; label.append(check, document.createTextNode('我已核对技术依据与行文，并确认以上正文及 PR 信息可以公开。')); root.append(label);
-    }
     const actions = node('div', '', 'dialog-actions');
     const refresh = node('button', '核对任务与 CI 状态'); refresh.type = 'button'; refresh.disabled = busy; refresh.onclick = () => refreshState(serial);
     actions.append(refresh);
     if (canCreate || state?.resume_available) {
-      const resume = !!state.resume_available, create = node('button', resume ? '继续已确认任务' : '确认公开并创建 PR', 'send'); create.type = 'button';
-      create.disabled = busy || (!resume && !check?.checked);
-      if (check) check.onchange = () => {create.disabled = busy || !check.checked;};
+      const resume = !!state.resume_available, create = node('button', resume ? '继续已确认任务' : auto ? '确认公开并发布此版本' : '确认公开并仅创建 PR', 'send'); create.type = 'button';
+      create.disabled = busy;
       create.onclick = () => submit(resume, serial); actions.append(create);
     }
-    root.append(actions, node('p', '正文经你确认后才发送 GitHub；私人证据清单、聊天和编辑备注留在工作台。确认公开后，由 PR CI 完成整仓语义校验、构建与渲染检查；通过后仍需另行确认合并发布。', 'muted'));
+    if (canCreate && onScopeChanged) {
+      const scope = node('button', auto ? '改为仅创建 PR（测试）' : '改为检查通过后发布'); scope.type = 'button'; scope.disabled = busy;
+      scope.onclick = async () => {
+        busy = true; onBusy(true); render();
+        try {const next = await api('/api/proposals/' + detail.proposal.proposal_id + '/release-scope', 'POST', {...state.binding, release_scope: auto ? 'open_pr' : 'merge_and_deploy'}); await onScopeChanged(next.version);}
+        catch (e) {state = {...state, error_code: e.message};}
+        finally {busy = false; onBusy(false); render();}
+      }; actions.append(scope);
+    }
+    root.append(actions, node('p', auto ? '点击发布即表示你已审阅正文、依据、行文及公开范围，并授权这一版在 CI 通过后自动合并上线。私人笔记和编辑备注保持私有；失败或版本变化时暂停。' : '点击即表示你已审阅并允许以上内容公开；本次只创建 PR，用于测试，不会自动合并。', 'muted'));
     if (state?.error_code) root.append(node('p', errors[state.error_code] || '阶段尚未完成：' + state.error_code, 'dialog-error'));
   }
   function schedule(ticket) {
     clearTimeout(timer);
-    if (['creating','pending','outcome_unknown'].includes(state?.status)) timer = setTimeout(() => refreshState(ticket), 6000);
+    if (['creating','pending','outcome_unknown','deploying','publication_merge_not_ready'].includes(state?.status)) timer = setTimeout(() => refreshState(ticket), 6000);
   }
   function accept(next) {
     const p = next.preview;
@@ -65,12 +68,11 @@ export function createPublicationPanel({api, onBusy, announce}) {
   }
   async function submit(resume, ticket) {
     if (busy || !state?.preview || ticket !== serial) return;
-    if (!resume && !root.querySelector('input')?.checked) return;
     busy = true; onBusy(true); render();
     try {
       const next = await api(path(), 'POST', {...state.binding, public_digest: state.preview.public_digest,
-        technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true, ...(resume ? {resume: true} : {})});
-      if (ticket === serial) {accept(next); announce(next.pr ? '公开 PR 已创建，等待检查和后续合并确认。' : '任务已保存，请核对执行阶段。');}
+        technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true, release_scope: state.release_scope || 'open_pr', ...(resume ? {resume: true} : {})});
+      if (ticket === serial) {accept(next); announce(next.pr ? state.release_scope === 'merge_and_deploy' ? '已授权这一版发布，正在检查和部署。' : '测试 PR 已创建，不自动合并。' : '任务已保存，请核对执行阶段。');}
     } catch (e) {if (ticket === serial) {uncertain = true; state = {...state, status: 'outcome_unknown', error_code: e.message};}}
     finally {if (ticket === serial) {busy = false; onBusy(false); render(); schedule(ticket);}}
   }

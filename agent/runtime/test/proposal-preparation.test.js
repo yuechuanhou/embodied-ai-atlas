@@ -17,7 +17,7 @@ async function prepared(t, bindings = {}) {
   const saved = await h.request('/api/candidates/' + h.candidateId, {method: 'PATCH', body: {version: 1, snapshot_revision: h.world.snapshot.revision,
     title: 'Synthetic article addition', draft_markdown: 'A synthetic bounded observation.', primary_domain: h.article.primary_domain, article_id: h.article.id, status: 'ready', evidence}});
   assert.equal(saved.status, 200);
-  h.body = {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision};
+  h.body = {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: 'open_pr'};
   h.path = '/api/candidates/' + h.candidateId + '/proposals';
   h.generate = (body = h.body, options = {}) => h.request(h.path, {method: 'POST', body, ...options});
   h.world.modelResponse = structuredClone(generated);
@@ -43,7 +43,7 @@ test('a real Worker prepares private exact append-only v1 envelopes compatible w
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM approvals').first()).n, 0);
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM jobs').first()).n, 0);
   const request = h.world.modelCalls[0].request;
-  assert(request.system.includes('CONTENT_STYLE_GUIDE.md')); assert(request.system.includes('八类叙事'));
+  assert(request.system.includes('CONTENT_STYLE_GUIDE.md')); assert(request.system.includes('本次叙事')); assert(!request.system.includes('部署与模块边界')); assert(Buffer.byteLength(request.system) < 14000);
   const input = JSON.parse(request.messages[0].content); assert.equal(input.target_article.markdown, h.article.markdown);
   assert.equal(input.evidence.fetched_by_agent, false); assert.equal(input.evidence.verification, 'owner_attested');
   assert.equal((await h.db.prepare('SELECT draft_markdown FROM knowledge_candidates WHERE id=?').bind(h.candidateId).first()).draft_markdown, 'A synthetic bounded observation.');
@@ -56,7 +56,7 @@ test('idempotency survives lost responses and immutable historical proposal vers
   const checked = await h.request(h.path + '?request_id=' + h.body.request_id); assert.equal(checked.data.request.status, 'completed');
   assert.equal(checked.data.request.result.proposal_version, 1);
   h.world.modelResponse.addition_markdown += '\nAnother synthetic condition.\n';
-  const second = await h.generate({...h.body, request_id: randomUUID()}); assert.equal(second.data.proposal_version, 2);
+  const second = await h.generate({...h.body, request_id: randomUUID(), regenerate: true}); assert.equal(second.data.proposal_version, 2);
   const v1 = (await h.request('/api/proposals/' + h.candidateId + '?version=1')).data;
   const v2 = (await h.request('/api/proposals/' + h.candidateId + '?version=2')).data;
   assert.notEqual(v1.proposal.patch_digest, v2.proposal.patch_digest); assert(!v1.files[0].after_utf8.includes('Another synthetic condition.'));
@@ -84,8 +84,8 @@ test('Owner authentication and same-origin marked writes also protect proposal r
     assert.equal((await h.request(route, {jwtOverride: null})).status, 401);
     assert.equal((await h.request(route, {headers: {'Sec-Fetch-Site': 'cross-site'}})).status, 403);
   }
-  assert.equal((await h.generate({...h.body, request_id: randomUUID()}, {headers: {'Origin': 'https://evil.example.test'}})).status, 403);
-  assert.equal((await h.generate({...h.body, request_id: randomUUID()}, {headers: {'X-Atlas-Request': ''}})).status, 403);
+  assert.equal((await h.generate({...h.body, request_id: randomUUID(), regenerate: true}, {headers: {'Origin': 'https://evil.example.test'}})).status, 403);
+  assert.equal((await h.generate({...h.body, request_id: randomUUID(), regenerate: true}, {headers: {'X-Atlas-Request': ''}})).status, 403);
   assert.equal((await h.request('/api/proposals/' + randomUUID())).status, 404);
   assert.equal((await h.generate({...h.body, owner_id: 'forged'})).status, 400);
   assert.equal(h.world.modelCalls.length, 1);
@@ -95,7 +95,7 @@ test('duplication and insufficient evidence decisions preserve the candidate wit
   const h = await prepared(t);
   for (const decision of ['duplicate', 'needs_review']) {
     h.world.modelResponse = {...generated, decision, addition_markdown: ''};
-    assert.equal((await h.generate({...h.body, request_id: randomUUID()})).data.decision, decision);
+    assert.equal((await h.generate({...h.body, request_id: randomUUID(), regenerate: true})).data.decision, decision);
   }
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM proposal_versions').first()).n, 0);
   assert.equal((await h.request(h.path)).data.latest, null);
@@ -105,20 +105,20 @@ test('unsafe model additions, truncation and failed attempts never create a prop
   const h = await prepared(t);
   for (const addition_markdown of ['<script>bad()</script>', '[bad](javascript:alert(1))', '# Replaced article identity', 'Leaked ' + h.sessionId]) {
     h.world.modelResponse = {...generated, addition_markdown};
-    const body = {...h.body, request_id: randomUUID()};
+    const body = {...h.body, request_id: randomUUID(), regenerate: true};
     assert.equal((await h.generate(body)).status, 502);
     const calls = h.world.modelCalls.length;
     assert.equal((await h.generate(body)).status, 409); assert.equal(h.world.modelCalls.length, calls);
   }
   h.world.modelStop = 'max_tokens'; h.world.modelResponse = generated;
-  assert.equal((await h.generate({...h.body, request_id: randomUUID()})).data.error, 'model_output_truncated');
+  assert.equal((await h.generate({...h.body, request_id: randomUUID(), regenerate: true})).data.error, 'model_output_truncated');
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM proposal_versions').first()).n, 0);
 });
 
 test('model budget and unavailable models stop preparation without a model call', async t => {
   const h = await prepared(t, {DAILY_CALL_LIMIT: '1'});
   await h.generate();
-  assert.equal((await h.generate({...h.body, request_id: randomUUID()})).status, 429);
+  assert.equal((await h.generate({...h.body, request_id: randomUUID(), regenerate: true})).status, 429);
   assert.equal(h.world.modelCalls.length, 1);
   const disabled = await prepared(t, {MODEL_PROVIDER: 'disabled'});
   assert.equal((await disabled.generate()).data.error, 'proposal_model_required'); assert.equal(disabled.world.modelCalls.length, 0);
@@ -159,7 +159,7 @@ test('a learning lease prevents concurrent review or deletion and an expired lea
   await h.db.prepare('UPDATE sessions SET active_request_id=?,lease_until=? WHERE id=?').bind(randomUUID(), Math.floor(Date.now() / 1000) + 120, h.sessionId).run();
   assert.equal((await h.generate()).data.error, 'session_busy'); assert.equal(h.world.modelCalls.length, 0);
   await h.db.prepare('UPDATE sessions SET active_request_id=NULL,lease_until=NULL WHERE id=?').bind(h.sessionId).run();
-  const pending = h.generate({...h.body, request_id: randomUUID()});
+  const pending = h.generate({...h.body, request_id: randomUUID(), regenerate: true});
   for (let i = 0; i < 200 && !h.world.modelCalls.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(h.world.modelCalls.length, 1);
   assert.equal((await h.request('/api/sessions/' + h.sessionId, {method: 'DELETE'})).data.error, 'session_busy');

@@ -1,5 +1,5 @@
 import {ApiError, canonical, epoch, exactKeys, requireValue, sha256, text, uid} from './common.js';
-import {modelConfiguration, modelInput, callModel, validateModelResult} from './model.js';
+import {modelConfiguration, modelInput, callMeteredModel, validateModelResult} from './model.js';
 import {readingContext, search} from './knowledge.js';
 import {defaultOrganization} from './candidate-organization.js';
 
@@ -42,7 +42,7 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
     const sources = search(snapshot, body.message, 6, context), config = modelConfiguration(env);
     const catalog = (await db.prepare("SELECT id,title,placement_json FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 12")
       .bind(sessionId, ownerId).all()).results;
-    let result, mode = 'retrieval';
+    let result, modelUsage = null, mode = 'retrieval';
     if (config.ready && fresh) {
       const history = (await db.prepare("SELECT role,body,metadata_json FROM messages WHERE session_id=? AND sequence<? AND status='complete' ORDER BY sequence DESC LIMIT 8")
         .bind(sessionId, sequence).all()).results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 800), revision: JSON.parse(message.metadata_json).revision || null}));
@@ -55,12 +55,9 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       const budget = await db.prepare('INSERT INTO usage_daily(owner_id,day,calls,reserved_tokens) VALUES(?,?,1,?) ON CONFLICT(owner_id,day) DO UPDATE SET calls=calls+1,reserved_tokens=reserved_tokens+excluded.reserved_tokens WHERE calls<? AND reserved_tokens+excluded.reserved_tokens<=? RETURNING calls')
         .bind(ownerId, day, reservation, config.callLimit, config.tokenLimit).first();
       requireValue(budget, 429, 'daily_model_budget_exceeded');
-      const response = await callModel(env, config, input, fetchImpl);
+      const response = await callMeteredModel({db, owner: ownerId, requestId, day, reservation, env, config, input, fetchImpl});
+      modelUsage = response.usage;
       result = validateModelResult(response.value, snapshot, sources, catalog); mode = 'model';
-      if (Number.isSafeInteger(response.tokens) && response.tokens > 0 && response.tokens <= 100_000_000) {
-        await db.prepare('UPDATE usage_daily SET reserved_tokens=reserved_tokens+? WHERE owner_id=? AND day=?')
-          .bind(response.tokens - reservation, ownerId, day).run();
-      }
     } else {
       result = {answer: (fresh ? '模型尚未配置，当前提供站内检索。' : '暂时无法核对最新部署；以下引用来自最近可用快照。') +
         (sources.length ? '已找到相关原文，可从下方入口继续阅读。' : '尚未找到直接内容，已把问题保留为需要查证的私人候选。'),
@@ -93,11 +90,11 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       }
     }
     const output = {request_id: requestId, answer: result.answer, citations, candidate_id: candidateId,
-      mode, revision: snapshot.revision, freshness: fresh ? 'current' : 'stale'};
+      model_usage: modelUsage, mode, revision: snapshot.revision, freshness: fresh ? 'current' : 'stale'};
     statements.unshift(db.prepare('INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN active_request_id=? AND lease_until>=? THEN 1 ELSE 0 END FROM sessions WHERE id=? AND owner_id=?')
       .bind(requestId, requestId, epoch(), sessionId, ownerId));
     statements.push(db.prepare("INSERT INTO messages(id,session_id,sequence,role,body,status,citations_json,metadata_json,created_at) VALUES(?,?,?,'assistant',?,'complete',?,?,?)")
-      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId}), epoch()));
+      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId, model_usage: modelUsage}), epoch()));
     statements.push(db.prepare("UPDATE runtime_requests SET status='completed',response_json=?,updated_at=? WHERE id=? AND owner_id=?").bind(canonical(output), epoch(), requestId, ownerId));
     statements.push(db.prepare('UPDATE sessions SET active_request_id=NULL,lease_until=NULL,updated_at=? WHERE id=? AND owner_id=? AND active_request_id=?').bind(epoch(), sessionId, ownerId, requestId));
     statements.push(db.prepare('DELETE FROM runtime_commit_guards WHERE request_id=?').bind(requestId));
