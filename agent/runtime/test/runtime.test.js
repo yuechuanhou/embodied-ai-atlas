@@ -150,7 +150,7 @@ test('Claude adapter uses the same validated private-result contract', async t =
   assert.equal(session.candidates.length, 1); assert.equal(session.messages.length, 2);
 });
 
-test('truncated Claude drafts retain the question and budget without saving partial results or rebilling', async t => {
+test('truncated Claude drafts retain the question, settle known usage and never save partial results or rebill', async t => {
   const h = await prepared(t, {...enabled, MODEL_PROVIDER: 'anthropic', MODEL_NAME: 'claude-sonnet-5-5'});
   h.world.modelStop = 'max_tokens';
   h.world.modelResponse = {answer: 'Partial synthetic answer', cited_source_ids: [], candidate: {
@@ -162,7 +162,7 @@ test('truncated Claude drafts retain the question and budget without saving part
   assert.equal(session.candidates.length, 0);
   assert.equal(session.requests[0].error_code, 'model_output_truncated');
   const usage = await h.db.prepare('SELECT * FROM usage_daily').first();
-  assert.equal(usage.calls, 1); assert(usage.reserved_tokens >= 4096);
+  assert.equal(usage.calls, 1); assert.equal(usage.reserved_tokens, 100);
   const replay = await send(h, body);
   assert.equal(replay.status, 409); assert.equal(replay.data.error, 'model_output_truncated');
   assert.equal(h.world.modelCalls.length, 1);

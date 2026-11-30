@@ -9,18 +9,18 @@ import {readerURL, readingContext} from '../src/reading-view.js';
 import {validationFixture} from './validation-helpers.js';
 import {publicationFixture} from './publication-helpers.js';
 
-test('public review requires an explicit unchecked confirmation, creates one PR and restores exact CI without rebilling', async t => {
+test('an explicit version-bound button confirms public review once, creates one test PR and restores CI without rebilling', async t => {
   const h = await publicationFixture(t);
   let release, sends = 0; const gate = new Promise(resolve => {release = resolve;});
   const ui = await open(t, h, async (path, init) => {if (path.endsWith('/publication') && init.method === 'POST') {sends++; await gate;}}), d = ui.d;
   d.getElementById('question').value = 'Keep my next private learning question';
   d.querySelector('[data-proposal-candidate]').click();
-  await until(() => !d.getElementById('proposal-close').disabled && d.querySelector('.publication-confirm input'));
+  await until(() => !d.getElementById('proposal-close').disabled && [...d.querySelectorAll('.publication-review button')].some(x => x.textContent === '确认公开并仅创建 PR'));
   assert.equal(h.world.publication.writes.length, 0);
-  const checkbox = d.querySelector('.publication-confirm input'), create = [...d.querySelectorAll('.publication-review button')].find(x => x.textContent.includes('创建 PR'));
-  assert.equal(checkbox.checked, false); assert.equal(create.disabled, true);
+  const create = [...d.querySelectorAll('.publication-review button')].find(x => x.textContent.includes('创建 PR'));
+  assert.equal(d.querySelector('.publication-confirm input'), null); assert.equal(create.disabled, false);
   assert(d.querySelector('.publication-disclosure').textContent.includes('CI 失败'));
-  checkbox.click(); assert.equal(create.disabled, false); create.click(); create.click();
+  create.click(); create.click();
   await until(() => sends === 1);
   assert.equal(d.getElementById('proposal-close').disabled, true); assert.equal(d.getElementById('proposal-version').disabled, true);
   release();
@@ -44,8 +44,7 @@ test('a lost public-submit response keeps creation disabled until the exact save
     if (path.endsWith('/publication') && init.method === 'POST') {await h.start(JSON.parse(init.body)); throw Error('Synthetic lost response');}
   }), d = ui.d;
   d.querySelector('[data-proposal-candidate]').click();
-  await until(() => d.querySelector('.publication-confirm input') && !d.getElementById('proposal-close').disabled);
-  d.querySelector('.publication-confirm input').click();
+  await until(() => !d.getElementById('proposal-close').disabled && [...d.querySelectorAll('.publication-review button')].some(x => x.textContent === '确认公开并仅创建 PR'));
   [...d.querySelectorAll('.publication-review button')].find(x => x.textContent.includes('创建 PR')).click();
   await until(() => d.querySelector('.publication-status')?.textContent.includes('结果待核对'));
   assert(![...d.querySelectorAll('.publication-review button')].some(x => x.textContent.includes('创建 PR')));
@@ -192,7 +191,7 @@ test('proposal preparation shows complete private differences and immutable vers
   await until(() => d.getElementById('proposal-content').querySelector('.proposal-diff'));
   assert.equal(d.querySelectorAll('#proposal-content .proposal-diff').length, 2);
   assert.match(d.getElementById('proposal-status').textContent, /私人提案 v1/);
-  assert(d.getElementById('proposal-content').textContent.includes('整仓语义校验'));
+  assert(d.getElementById('proposal-content').textContent.includes('不会自动合并'));
   assert.equal(d.querySelector('#proposal-content img'), null);
   assert.match(d.getElementById('proposal-export').href, /export\?version=1$/);
   await until(() => !d.getElementById('proposal-close').disabled);
@@ -257,11 +256,16 @@ test('private candidate editor saves structured placement, renders safe preview 
   assert.match(restored.d.querySelector('.candidate').textContent, /后续模型草稿不会自动覆盖/); assert.deepEqual(ui.errors, []);
 });
 
-test('candidate review requires explicit source attestation and retains input when validation fails', async t => {
+test('private saving preserves unread source notes while ready status still requires explicit source attestation', async t => {
   const ui = await reviewFixture(t), d = ui.d;
   d.getElementById('candidate-state').value = 'ready'; d.getElementById('candidate-title').value = 'Keep this draft'; ui.save();
-  await until(() => d.getElementById('candidate-error').textContent.length > 0);
-  assert.equal(d.getElementById('candidate-dialog').open, true); assert.equal(d.getElementById('candidate-title').value, 'Keep this draft');
+  await until(() => !d.getElementById('candidate-dialog').open);
+  assert.match(d.querySelector('.candidate-state').textContent, /整理中/);
+  assert.equal(ui.h.world.modelCalls.length, 0);
+  d.querySelector('button[data-candidate-id]').click(); await until(() => !d.getElementById('candidate-save').disabled);
+  assert.equal(d.getElementById('candidate-title').value, 'Keep this draft');
+  assert.equal(d.getElementById('candidate-confirm').checked, false);
+  d.getElementById('candidate-state').value = 'ready';
   d.getElementById('candidate-domain').value = 'foundations';
   d.getElementById('candidate-evidence-kind').value = 'experience'; d.getElementById('candidate-evidence-kind').dispatchEvent(new ui.dom.window.Event('change'));
   d.getElementById('candidate-reference').value = 'Synthetic lab observation, limited conditions';
@@ -630,4 +634,31 @@ test('malformed entry fragments fall back to the research workspace without brea
     assert.equal(ui.dom.window.document.documentElement.dataset.readingMode,'research');
     assert.equal(ui.d.getElementById('send').disabled,false);assert.deepEqual(ui.errors,[]);
   }
+});
+
+
+test('the normal release preview uses one explicit publish button and restores verified deployment without a model call', async t => {
+  const h = await publicationFixture(t, {}, {releaseScope: 'merge_and_deploy'}), ui = await open(t, h), d = ui.d;
+  d.querySelector('[data-proposal-candidate]').click();
+  const publish = () => [...d.querySelectorAll('.publication-review button')].find(b => b.textContent === '确认公开并发布此版本');
+  await until(() => publish() && !publish().disabled);
+  assert.equal(h.world.publication.writes.length, 0); assert.equal(d.querySelector('.publication-confirm input'), null);
+  assert.equal(d.getElementById('proposal-generate').classList.contains('send'), false);
+  publish().click(); await until(() => d.querySelector('.publication-status')?.textContent.includes('CI 检查中'));
+  h.world.publication.checks = 'success';
+  const refresh = () => [...d.querySelectorAll('.publication-review button')].find(b => b.textContent.includes('核对任务'));
+  refresh().click(); await until(() => d.querySelector('.publication-status')?.textContent.includes('正在核对部署'));
+  h.deploy(); refresh().click(); await until(() => d.querySelector('.publication-status')?.textContent.includes('网站与知识索引已更新'));
+  assert.equal(h.world.modelCalls.length, 1); assert.equal(h.world.publication.writes.length, 4); assert.deepEqual(ui.errors, []);
+});
+
+
+test('reopening a saved needs-review result shows the missing material without generating again', async t => {
+  const h = await publicationFixture(t);
+  h.world.modelResponse = {...h.world.modelResponse, decision: 'needs_review', addition_markdown: '', reason: '缺少原始测量依据。', editorial_notes: '请补充测量条件。'};
+  await h.request('/api/candidates/' + h.candidate + '/proposals', {method: 'POST', body: {request_id: randomUUID(),
+    candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: 'open_pr', regenerate: true}});
+  const ui = await open(t, h), d = ui.d; d.querySelector('[data-proposal-candidate]').click();
+  await until(() => d.getElementById('proposal-error').textContent.includes('缺少原始测量依据'));
+  assert.equal(h.world.modelCalls.length, 2); assert.equal(h.world.publication.writes.length, 0); assert.deepEqual(ui.errors, []);
 });

@@ -13,17 +13,24 @@ export async function candidateDetail(db, candidate, snapshot) {
   const placement = JSON.parse(candidate.placement_json), review = placement.review;
   const source = review ? await db.prepare('SELECT s.* FROM source_records s JOIN candidate_sources c ON c.source_id=s.id AND c.owner_id=s.owner_id WHERE c.candidate_id=? AND s.id=? AND s.owner_id=?')
     .bind(candidate.id, review.source_id, candidate.owner_id).first() : null;
-  return {candidate: candidateView(candidate, snapshot), evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
+  const messages = (await db.prepare("SELECT body FROM messages WHERE session_id=? AND role='user' ORDER BY sequence DESC LIMIT 8").bind(candidate.session_id).all()).results;
+  const references = [...new Set([...messages.map(m => m.body), candidate.draft_markdown].join('\n').match(/https:\/\/[^\s<>\[\]()]+/gu) || [])].filter(value => {
+    try {const url = new URL(value); return !url.username && !url.password && value.length <= 2000;} catch {return false;}
+  }).slice(0, 5);
+  return {suggested_references: references, candidate: candidateView(candidate, snapshot), evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
     snapshot_revision: snapshot?.revision || null,
     domains: (snapshot?.domains || []).filter(d => !d.auxiliary).map(d => ({id: d.id, title: d.name || d.title || d.id})),
     articles: (snapshot?.articles || []).map(a => ({id: a.id, title: a.title, primary_domain: a.primary_domain}))};
 }
 function validate(body, snapshot) {
-  requireValue(exactKeys(body, [...fields, 'architecture_reviewed']) && fields.every(f => Object.hasOwn(body, f)) &&
+  requireValue(exactKeys(body, [...fields, 'architecture_reviewed', 'source_draft']) && fields.every(f => Object.hasOwn(body, f)) &&
     (body.architecture_reviewed === undefined || typeof body.architecture_reviewed === 'boolean') && Number.isSafeInteger(body.version) && body.version > 0 &&
     hex40(body.snapshot_revision) && text(body.title, 160) && !/[\u0000-\u001f\u007f]/u.test(body.title) && text(body.draft_markdown, 12000) &&
     Object.hasOwn(candidateStatuses, body.status), 400, 'invalid_candidate_review');
   requireValue(snapshot && body.snapshot_revision === snapshot.revision, 409, 'candidate_snapshot_changed');
+  if (body.source_draft !== undefined && body.source_draft !== null) requireValue(exactKeys(body.source_draft, ['kind','reference','supports']) &&
+    ['', 'official','paper','experience'].includes(body.source_draft.kind) && typeof body.source_draft.reference === 'string' && body.source_draft.reference.length <= 2000 &&
+    typeof body.source_draft.supports === 'string' && body.source_draft.supports.length <= 3000, 400, 'invalid_candidate_review');
   requireValue(body.primary_domain === null || snapshot.domains.some(d => !d.auxiliary && d.id === body.primary_domain), 400, 'invalid_candidate_placement');
   requireValue(body.article_id === null || snapshot.articles.some(a => a.id === body.article_id && a.primary_domain === body.primary_domain), 400, 'invalid_candidate_placement');
   if (body.architecture_reviewed) requireValue(body.primary_domain, 400, 'invalid_candidate_placement');
@@ -31,6 +38,7 @@ function validate(body, snapshot) {
     const e = body.evidence;
     requireValue(exactKeys(e, ['kind', 'reference', 'supports', 'owner_confirmed']) && ['official', 'paper', 'experience'].includes(e.kind) &&
       text(e.reference, 2000) && text(e.supports, 3000) && e.owner_confirmed === true, 400, 'candidate_evidence_required');
+    requireValue(![e.reference, e.supports].some(value => /^(test|测试|待补充|todo|tbd|n\/a)$/iu.test(value.trim())), 400, 'candidate_evidence_placeholder');
     if (e.kind !== 'experience') {
       let url; try {url = new URL(e.reference);} catch {}
       // This is an Owner-supplied reference, never fetched by this endpoint.
@@ -44,9 +52,22 @@ export async function saveCandidate({db, owner, candidate, body, snapshot, sync}
   requireValue(candidate.version === body.version, 409, 'candidate_version_changed');
   if (body.status === 'ready') requireValue(sync && !sync.error_code && sync.checked_at >= epoch() - 60 &&
     sync.repo_head === snapshot.revision && sync.published_revision === snapshot.revision, 409, 'candidate_sync_required');
+  const session = await db.prepare('SELECT active_request_id,lease_until FROM sessions WHERE id=? AND owner_id=?').bind(candidate.session_id, owner).first();
+  requireValue(session && (!session.active_request_id || session.lease_until <= epoch()), 409, 'candidate_review_conflict');
+  const prior = await candidateDetail(db, candidate, snapshot);
+  const previous = JSON.parse(candidate.placement_json);
+  const sameEvidence = body.evidence === null ? !prior.evidence : prior.evidence &&
+    body.evidence.kind === prior.evidence.kind && body.evidence.reference.trim() === prior.evidence.reference &&
+    body.evidence.supports.trim() === prior.evidence.metadata.supports && prior.candidate.placement_view.review_is_current;
+  if (body.title.trim() === candidate.title && body.draft_markdown === candidate.draft_markdown && body.status === candidate.status &&
+      body.article_id === previous.article_id && body.primary_domain === previous.primary_domain && sameEvidence && !body.architecture_reviewed &&
+      (!body.source_draft || canonical(body.source_draft) === canonical(previous.source_draft)))
+    return {...prior, unchanged: true};
   const now = epoch(), placement = {...JSON.parse(candidate.placement_json), article_id: body.article_id,
     primary_domain: body.primary_domain, owner_edited: true, unverified: !body.evidence};
   delete placement.review;
+  if (body.source_draft) placement.source_draft = body.source_draft;
+  if (body.evidence) delete placement.source_draft;
   delete placement.organization_resolution;
   if (body.architecture_reviewed) placement.organization_resolution = {snapshot_revision: snapshot.revision, candidate_version: body.version + 1,
     primary_domain: body.primary_domain, article_id: body.article_id};

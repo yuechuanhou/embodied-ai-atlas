@@ -40,7 +40,7 @@ export function createApplication({fetchImpl = fetch, renderWorkbench = null} = 
         const usage = await db.prepare('SELECT calls,reserved_tokens FROM usage_daily WHERE owner_id=? AND day=?').bind(owner, day).first();
         return json({signed_in: true, sync: {...sync, index_revision: snapshot?.revision || null,
           stale: !!sync.error_code || sync.checked_at < epoch() - 60},
-          model: {ready: config.ready, provider: config.provider}, usage: usage || {calls: 0, reserved_tokens: 0}});
+          model: {ready: config.ready, provider: config.provider}, usage: {...(usage || {calls: 0, reserved_tokens: 0}), token_limit: config.tokenLimit || null, call_limit: config.callLimit || null, accounting: 'conservative_budget_not_invoice'}});
       }
       if (pathname === '/api/sync' && method === 'POST') {
         const requestedAt = epoch(), before = await db.prepare("SELECT revision FROM knowledge_snapshots WHERE status='active'").first();
@@ -144,5 +144,5 @@ export function createApplication({fetchImpl = fetch, renderWorkbench = null} = 
       return json({error: error instanceof ApiError ? error.code : 'service_unavailable'}, error instanceof ApiError ? error.status : 503);
     }
   }
-  return {fetch: fetchHandler, scheduled: async (_event, env) => { await synchronize(env); }};
+  return {fetch: fetchHandler, scheduled: async (_event, env) => { await synchronize(env); await publication.scheduled(env); }};
 }

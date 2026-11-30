@@ -6,7 +6,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
   const dialog = get('proposal-dialog');
   const validationPanel = createValidationPanel({get, api});
   let candidate = null, metadata = null, trigger = null, pending = null, working = false;
-  const publicationPanel = createPublicationPanel({api, announce, onBusy: value => {working = value; controls();}});
+  const publicationPanel = createPublicationPanel({api, announce, onScopeChanged: version => show(version), onBusy: value => {working = value; controls();}});
   const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
   const errors = {proposal_evidence_required: '请先审阅候选、核对来源，并保存为「已整理」。',
     proposal_placement_review_required: '归属尚未明确或需要架构讨论；候选已私有保存，不会强行入库。',
@@ -39,16 +39,18 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
       const option = node('option', 'v' + v.proposal_version); option.value = String(v.proposal_version); return option;
     }));
     get('proposal-version').value = String(proposal.proposal_version);
+    const usage = metadata?.saved_result?.model_usage;
     get('proposal-export').hidden = false; get('proposal-export').href = '/api/proposals/' + candidate.id + '/export?version=' + proposal.proposal_version;
     get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已变化，需重新生成' : '待校验与审阅');
     const content = get('proposal-content');
-    content.append(node('h3', proposal.summary), node('p', review.narrative_title + ' · ' + review.primary_domain + ' → ' + review.article_id),
-      node('p', review.reason), node('p', '基线 ' + proposal.base_commit.slice(0, 8) + ' · 候选 v' + review.candidate_version + ' · 摘要 ' + proposal.patch_digest.slice(0, 12), 'muted'));
-    const notes = node('section', '', 'proposal-review'); notes.append(node('h3', '编辑与证据审阅'), node('p', review.editorial_notes));
+    if (usage) content.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
+    content.append(node('h3', proposal.summary), node('p', '文体：' + review.narrative_title),
+      node('p', review.reason), node('p', '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
+    const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '来源、待查证项与编辑说明'), node('p', review.editorial_notes));
     for (const evidence of proposal.evidence) notes.append(node('p', evidence.kind + ' · 本人核对记录：' + evidence.reference), node('p', '支持范围：' + evidence.supports.join('；')));
     notes.append(node('p', '来源记录留在私有提案中。本人核对不代表 Orbit 已检索外部资料；新整理的正文仍需核对。', 'muted')); content.append(notes);
     for (const file of files) {
-      content.append(node('h3', file.path));
+      content.append(node('h3', '拟新增正文'));
       const addition = node('section', '', 'message-content proposal-addition'); addition.append(renderMarkdown(file.addition, document)); content.append(addition);
       const diff = node('details'); diff.append(node('summary', '完整差异 · 保留原文，仅新增'));
       const pre = node('pre', '--- ' + file.path + '\n+++ ' + file.path + '\n' +
@@ -60,28 +62,31 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     content.append(node('p', '本版保留原文并补充章节；没有分配新 Topic 或修改关系。技术依据、行文和公开范围需要本人核对。', 'proposal-limits'));
     if (detail.validation?.enabled) await validationPanel.show(detail);
     else await publicationPanel.show(detail, content);
-    get('proposal-generate').textContent = '按当前候选生成新版本';
+    get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-generate').classList.remove('send');
+    return !detail.stale;
   }
   async function open(item, source, {prepare = false} = {}) {
     if (isBusy() || working) return;
     candidate = item; trigger = source; metadata = null; pending = null; clear(); get('proposal-error').textContent = '';
-    get('proposal-status').textContent = '正在读取已保存的提案…'; get('proposal-generate').textContent = '准备私人提案';
-    dialog.showModal(); working = true; controls();
+    get('proposal-status').textContent = '正在读取已保存的提案…'; get('proposal-generate').textContent = '整理成稿';
+    get('proposal-generate').classList.add('send'); dialog.showModal(); working = true; controls();
     try {
       metadata = await api('/api/candidates/' + candidate.id + '/proposals');
-      if (metadata.latest) await show(metadata.latest);
-      else get('proposal-status').textContent = '尚无提案 · 先选择已核对的候选和已有目标文章';
+      if (metadata.latest) metadata.latest_is_current = await show(metadata.latest);
+      if (metadata.saved_result && (!metadata.latest || !metadata.saved_result.proposal_version)) await handleResult({...metadata.saved_result, reused: true});
+      else if (!metadata.latest) get('proposal-status').textContent = '准备整理 · 保留原笔记，只增补有依据的内容';
     } catch (e) {error(e);}
     finally {working = false; controls(); get('proposal-close').focus();}
-    if (prepare && metadata) await generate();
+    if (prepare && metadata && !metadata.latest_is_current && !metadata.saved_result) await generate();
   }
   async function handleResult(result) {
+    metadata.saved_result = result;
     if (result.proposal_version) {await show(result.proposal_version); pending = null; announce('私人提案已准备，尚未批准或发布。');}
-    else {pending = null; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;}
+    else {pending = null; get('proposal-status').textContent = result.reused ? '已复用私人整理结果 · 不新增模型调用' : '整理判断已保存 · 暂不发布'; get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;}
   }
   async function generate() {
     if (working || pending || !metadata) return;
-    pending = {request_id: crypto.randomUUID(), candidate_version: metadata.candidate_version, snapshot_revision: metadata.snapshot_revision};
+    pending = {request_id: crypto.randomUUID(), candidate_version: metadata.candidate_version, snapshot_revision: metadata.snapshot_revision, ...(metadata.saved_result || get('proposal-export').hidden === false ? {regenerate: true} : {})};
     working = true; controls(); get('proposal-error').textContent = '';
     try {await handleResult(await api('/api/candidates/' + candidate.id + '/proposals', 'POST', pending));}
     catch (e) {

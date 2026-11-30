@@ -79,7 +79,7 @@ function candidates(items) {
     const view = candidate.placement_view || {}, card = node('section', '', 'candidate');
     const evidence = {insufficient: '待查证', checked: '已核验来源', owner_experience: '个人经验'}[candidate.evidence_status] || '待查证';
     const state = {captured: '已记录', researching: '待查证', drafting: '整理中', ready: '已整理 · 待正式提案', dismissed: '暂不采用'}[candidate.status] || '待查证';
-    card.append(node('h3', candidate.title), node('p', state + ' · ' + (view.review_is_current ? '本人已核对本版' : view.owner_edited && candidate.evidence_status !== 'insufficient' ? '需重新核对' : evidence) + ' · v' + candidate.version, 'candidate-state'));
+    card.append(node('h3', candidate.title), node('p', state + ' · ' + (view.review_is_current ? '本人已核对来源范围' : view.owner_edited && candidate.evidence_status !== 'insufficient' ? '需重新核对' : evidence) + ' · v' + candidate.version, 'candidate-state'));
     const metadata = node('dl', '', 'metadata');
     function row(label, value) {metadata.append(node('dt', label)); const dd = node('dd'); dd.append(typeof value === 'string' ? document.createTextNode(value) : value); metadata.append(dd); return dd;}
     const domain = row('Primary Domain', view.domain?.title || '尚未归类'); if (view.domain) domain.append(node('code', view.domain.id));
@@ -100,7 +100,7 @@ function candidates(items) {
     review.onclick = () => candidateEditor.open(candidate.id, review);
     const download = node('a', '导出 Markdown'); download.href = '/api/candidates/' + candidate.id + '/export?version=' + candidate.version; download.download = '';
     const canPrepare = !view.organization?.blocks_proposal && !!view.article;
-    const proposal = node('button', candidate.status === 'ready' && view.review_is_current ? '入库提案' : '准备入库提案'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
+    const proposal = node('button', candidate.status === 'ready' && view.review_is_current ? '查看成稿' : '整理成稿'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
     proposal.hidden = !canPrepare;
     proposal.onclick = () => candidate.status === 'ready' && view.review_is_current ? proposalEditor.open(candidate, proposal) : candidateEditor.open(candidate.id, proposal);
     actions.append(review, download, proposal); card.append(actions);
@@ -108,9 +108,10 @@ function candidates(items) {
   }
 }
 async function status(signal) {
-  const {sync, model} = await api('/api/status', 'GET', undefined, signal);
+  const {sync, model, usage} = await api('/api/status', 'GET', undefined, signal);
   get('status').textContent = (sync.error_code ? '内容核对失败 · 使用最近快照' : sync.stale && sync.index_revision ? '知识快照待核对' : sync.index_revision ? '已载入知识快照' : '尚未同步知识内容') +
     (model.ready ? ' · 模型已配置' : ' · 站内检索模式');
+  get('model-usage').textContent = '今日模型调用 ' + (usage?.calls || 0) + (usage?.call_limit ? ' / ' + usage.call_limit : '') + ' 次；预算占用 ' + (usage?.reserved_tokens || 0).toLocaleString() + (usage?.token_limit ? ' / ' + usage.token_limit.toLocaleString() : '') + ' Token。含结果未明时的保守预留，不是 API 账单。保存、预览和发布不调用模型。';
   get('status').title = 'main: ' + sync.repo_head + '\npublished: ' + sync.published_revision + '\nindex: ' + sync.index_revision;
   if (sync.repo_head && sync.published_revision && sync.repo_head !== sync.published_revision) get('status').textContent += ' · 线上版本待更新';
 }

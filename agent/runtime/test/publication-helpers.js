@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {exportPKCS8, generateKeyPair} from 'jose';
-import {harness} from './helpers.js';
+import {harness, hash} from './helpers.js';
 
 const keys = await generateKeyPair('RS256', {extractable: true});
 const privateKey = await exportPKCS8(keys.privateKey);
 export const config = {enabled: true, repository: 'yuechuanhou/embodied-ai-atlas', repository_id: '1464728578', owner_id: '115120514', app_id: '4001', installation_id: '4002'};
 export async function publicationFixture(t, bindings = {}, change = {}) {
   const prefix = '/repos/' + config.repository, base = 'a'.repeat(40), head = 'c'.repeat(40), blob = 'd'.repeat(40);
-  const writes = [], reads = [];
+  const writes = [], reads = [], mergeSha = 'f'.repeat(40);
   let branch = null, file = null, message = null, pr = null;
   const h = await harness({MODEL_PROVIDER: 'anthropic', MODEL_NAME: 'synthetic-test-model', MODEL_API_KEY: 'synthetic-model-secret',
     DAILY_CALL_LIMIT: '10', DAILY_TOKEN_LIMIT: '1000000', PUBLICATION_CONFIG: JSON.stringify(config), PUBLICATION_APP_PRIVATE_KEY: privateKey, ...bindings}, (mock, world) => {
@@ -18,7 +18,7 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       reads.push({path: options.path, body: options.body, body_type: typeof options.body, body_class: options.body?.constructor?.name}); return value({token: 'synthetic-publication-token', expires_at: new Date(Date.now() + 3600000).toISOString()});
     }).persist();
     mock.get('https://api.github.com').intercept({method: 'GET', path: prefix}).reply(() => value({full_name: config.repository, private: false, id: Number(config.repository_id), owner: {id: Number(config.owner_id)}, default_branch: 'main', ...world.publication.repository})).persist();
-    const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false,
+    const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
       head: {sha: head, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: world.main, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
     world.githubRead = options => {
       const path = options.path.slice(prefix.length); reads.push({path});
@@ -26,8 +26,9 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       if (path.startsWith('/contents/')) {
         const name = path.split('?')[0].slice('/contents/'.length), revision = new URL('https://fixture.test' + path).searchParams.get('ref');
         const article = world.snapshot.articles.find(a => 'content/' + a.file === name);
-        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from(revision === head ? file : article.markdown).toString('base64')});
+        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, mergeSha].includes(revision) ? file : article.markdown).toString('base64')});
       }
+      if (path === '/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: base}, {sha: head}], files: [{filename: world.publication.filePath, status: 'modified'}]});
       if (path === '/commits/' + head) return value({sha: head, parents: [{sha: base}], commit: {message}, files: [{filename: world.publication.filePath, status: 'modified'}], ...world.publication.commit});
       if (path.startsWith('/pulls?')) return value(pr ? [pull()] : []);
       if (path === '/pulls/41') return value(pull());
@@ -48,6 +49,7 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
         if (path === '/git/refs') {assert.equal(body.sha, world.main); branch = body.ref.slice('refs/heads/'.length); result = {ref: body.ref, object: {sha: base}};}
         else if (path.startsWith('/contents/')) {assert.equal(body.branch, branch); assert.equal(body.sha, blob); file = Buffer.from(body.content, 'base64').toString(); message = body.message;
           world.publication.filePath = path.slice('/contents/'.length); result = {commit: {sha: head}};}
+        else if (path === '/pulls/41/merge') {assert.deepEqual(body, {sha: head, merge_method: 'merge'}); pr = {...pr, merged: true, state: 'closed', merge_commit_sha: mergeSha}; world.main = mergeSha; result = {merged: true, sha: mergeSha};}
         else if (path === '/pulls') {assert.equal(body.head, branch); assert.equal(body.base, 'main'); pr = {title: body.title, body: body.body}; result = pull();}
         else assert.fail('unexpected GitHub mutation');
         if (s.loseAt === path) return '{';
@@ -67,12 +69,12 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   h.world.modelResponse = {decision: 'extend', narrative: 'concept', addition_markdown: '## Synthetic publicly reviewed addition\n\nA bounded synthetic public observation.\n',
     reason: 'Private model reason must not be published', editorial_notes: 'Private editorial notes must not be published'};
-  const generated = await h.request('/api/candidates/' + candidate + '/proposals', {method: 'POST', body: {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision}});
+  const generated = await h.request('/api/candidates/' + candidate + '/proposals', {method: 'POST', body: {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: change.releaseScope || 'open_pr'}});
   assert.equal(generated.status, 200, JSON.stringify(generated.data));
   const route = '/api/proposals/' + candidate + '/publication';
   const read = () => h.request(route + '?version=1');
   const preview = await read(); assert.equal(preview.status, 200, JSON.stringify(preview.data));
-  const body = {...preview.data.binding, public_digest: preview.data.preview.public_digest, technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true};
-  return {...h, candidate, sessionId: session, owner, article, path: route, preview: preview.data, body, read,
+  const body = {...preview.data.binding, public_digest: preview.data.preview.public_digest, technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true, release_scope: change.releaseScope || 'open_pr'};
+  return {...h, mergeSha, deploy: () => {const a = h.world.snapshot.articles.find(a => a.id === article.id); a.markdown = preview.data.preview.file.after_utf8; a.content_digest = hash(a.markdown); h.world.snapshot.revision = mergeSha;}, candidate, sessionId: session, owner, article, path: route, preview: preview.data, body, read,
     start: (data = body, options = {}) => h.request(route, {method: 'POST', body: data, ...options})};
 }

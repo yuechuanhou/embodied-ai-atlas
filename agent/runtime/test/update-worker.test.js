@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readBundle, updateWorker, WORKER_NAME} from '../scripts/update-worker.js';
+import {readBundle, updateWorker, WORKER_NAME, RELEASE_SCHEDULE} from '../scripts/update-worker.js';
 
 const account = 'b'.repeat(32), databaseId = '12345678-1234-4234-8234-123456789abc';
 const env = {CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: 'synthetic-worker-token',
@@ -8,7 +8,7 @@ const env = {CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: 'synthetic-wo
 const modules = [{name: 'index.js', type: 'application/javascript+module', content: 'export default {};'},
   ...['workbench-client.js', 'site.css', 'mark.svg'].map((name, i) => ({
     name: String(i).repeat(40) + '-' + name, type: 'text/plain', content: 'synthetic module'}))];
-function harness({failure = 0, database = {}, change = {}, driftBefore = false, driftAfter = false} = {}) {
+function harness({failure = 0, database = {}, change = {}, driftBefore = false, driftAfter = false, schedules = []} = {}) {
   const calls = [], uploads = [], masked = []; let reads = 0;
   const bindings = [{name: 'DB', type: 'd1', id: databaseId},
     {name: 'MODEL_PROVIDER', type: 'plain_text', text: 'anthropic'},
@@ -24,6 +24,7 @@ function harness({failure = 0, database = {}, change = {}, driftBefore = false, 
     if (failure) return Response.json({success: false, errors: [{message: 'synthetic private details'}]}, {status: failure});
     let result;
     if (init.method === 'PUT') {
+      if (url.endsWith('/schedules')) {schedules = JSON.parse(init.body); return Response.json({success: true, result: {schedules}});}
       assert.equal(url, base + '/workers/scripts/' + WORKER_NAME);
       uploads.push(init.body); result = {id: WORKER_NAME};
     } else {
@@ -35,7 +36,7 @@ function harness({failure = 0, database = {}, change = {}, driftBefore = false, 
           observability: {enabled: false}, logpush: false, ...change};
         if (driftBefore && reads === 2 || driftAfter && uploads.length) result.bindings[1].text = 'disabled';
       } else if (url.endsWith('/subdomain')) result = {enabled: true, previews_enabled: false};
-      else if (url.endsWith('/schedules')) result = {schedules: []};
+      else if (url.endsWith('/schedules')) result = {schedules};
       else assert.fail('unexpected endpoint');
     }
     return Response.json({success: true, result});
@@ -62,7 +63,8 @@ test('code upload keeps binding types rather than reading or rewriting Secret va
   assert.equal(metadata.main_module, 'index.js'); assert.equal(metadata.observability.enabled, false);
   assert.equal(form.get('index.js').type, 'application/javascript+module');
   assert.equal([...form.keys()].length, 5);
-  assert.equal(h.calls.filter(c => c.init.method !== 'GET').length, 1);
+  assert.equal(h.calls.filter(c => c.init.method !== 'GET').length, 2);
+  assert.equal(result.publication_schedule, 'five_minute_verified');
   assert(!h.calls.some(c => /query|secrets|access|zones|routes|billing/.test(c.url)));
 });
 
@@ -99,4 +101,14 @@ test('update validates the actual dry-run modules, excluding stale assets and so
   assert.equal(files.length, 4); assert.equal(files[0].name, 'index.js');
   assert(files.every(f => !f.name.endsWith('.map') && f.name !== 'README.md'));
   assert.equal(files.filter(f => f.name.endsWith('-workbench-client.js')).length, 1);
+});
+
+
+test('the approved cron is enabled once, preserved on reruns and unknown schedules stop before any write', async () => {
+  const existing = harness({schedules: structuredClone(RELEASE_SCHEDULE)});
+  await updateWorker({...existing.options, mode: 'deploy', confirmation: WORKER_NAME});
+  assert(!existing.calls.some(c => c.url.endsWith('/schedules') && c.init.method === 'PUT'));
+  const changed = harness({schedules: [{cron: '* * * * *'}]});
+  await assert.rejects(updateWorker({...changed.options, mode: 'deploy', confirmation: WORKER_NAME}), /entrypoints_changed/);
+  assert(changed.calls.every(c => c.init.method === 'GET'));
 });

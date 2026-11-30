@@ -69,6 +69,19 @@ export function createPublicationGitHub(fetchImpl = fetch) {
         409, 'publication_pr_mismatch');
         return {number: pr.number, url: pr.html_url, state: pr.state, merged: !!pr.merged, head};
       }
+      async function merged(p, saved) {
+        const pr = await api('/pulls/' + saved.number), view = verifyPR(pr, p, saved.head);
+        if (!view.merged) return null;
+        requireValue(hex40(pr.merge_commit_sha), 409, 'publication_merge_mismatch');
+        const commit = await api('/commits/' + pr.merge_commit_sha);
+        requireValue(commit.sha === pr.merge_commit_sha && commit.parents?.length === 2 &&
+          commit.parents[0].sha === p.base_commit && commit.parents[1].sha === saved.head &&
+          commit.files?.length === 1 && commit.files[0].filename === p.file.path && commit.files[0].status === 'modified', 409, 'publication_merge_mismatch');
+        const file = await api('/contents/' + p.file.path + '?ref=' + pr.merge_commit_sha);
+        requireValue(file.type === 'file' && file.path === p.file.path && file.encoding === 'base64' && typeof file.content === 'string' &&
+          await sha256(decode(file.content)) === p.file.after_sha256, 409, 'publication_merge_mismatch');
+        return pr.merge_commit_sha;
+      }
       return {
         async main() {const r = await api('/branches/main'); requireValue(hex40(r.commit?.sha), 503, 'publication_github_unavailable'); return r.commit.sha;},
         branch,
@@ -85,6 +98,24 @@ export function createPublicationGitHub(fetchImpl = fetch) {
           requireValue(hex40(r.commit?.sha), 503, 'publication_outcome_unknown'); await verifyHead(p, r.commit.sha); return r.commit.sha;
         },
         verifyHead,
+        merged,
+        async merge(p, saved, guard) {
+          const status = await this.status(p, saved);
+          requireValue(status.checks === 'passed' && await this.main() === p.base_commit, 409, 'publication_merge_not_ready');
+          const pr = await api('/pulls/' + saved.number);
+          verifyPR(pr, p, saved.head);
+          requireValue(pr.base.sha === p.base_commit && pr.mergeable === true && pr.mergeable_state === 'clean' && pr.draft === false,
+            409, 'publication_merge_not_ready');
+          // No bypass, rebase, ref update or merge queue. GitHub enforces the
+          // live branch rules; the head SHA also closes the head-update race.
+          if (guard) await guard();
+          requireValue(await this.main() === p.base_commit, 409, 'publication_basis_changed');
+          const result = await api('/pulls/' + saved.number + '/merge', 'PUT', {sha: saved.head, merge_method: 'merge'});
+          requireValue(result.merged === true && hex40(result.sha), 503, 'publication_outcome_unknown');
+          const actual = await merged(p, saved);
+          requireValue(actual === result.sha, 409, 'publication_merge_mismatch');
+          return actual;
+        },
         async open(p, head) {return verifyPR(await api('/pulls', 'POST', {head: p.branch, base: 'main', title: p.title, body: p.body, draft: false}), p, head);},
         async find(p, head) {const list = await api('/pulls?state=all&head=' + encodeURIComponent('yuechuanhou:' + p.branch) + '&per_page=100');
           requireValue(Array.isArray(list) && list.length <= 1, 409, 'publication_pr_ambiguous');
