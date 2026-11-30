@@ -54,10 +54,13 @@ test('architecture-dependent candidates require explicit existing-architecture r
   assert.equal(h.world.modelCalls.length, 1);
 });
 
-test('a refreshed knowledge snapshot invalidates an earlier architecture resolution while retaining its advice and private export', async t => {
+test('an unchanged context retains architecture resolution across code updates, while changed rules invalidate it and retain advice', async t => {
   const h = await learning(t, {...candidate, organization: {status: 'architecture_review', reason: 'Discuss the synthetic classification.', advice}});
   assert.equal((await h.review({architecture_reviewed: true})).status, 200);
   h.world.main = 'b'.repeat(40); h.world.snapshot.revision = h.world.main; await h.sync();
+  assert.equal((await h.read()).placement_view.organization.status, 'fits');
+  h.world.snapshot.contract_digest = 'd'.repeat(64);
+  h.world.main = 'c'.repeat(40); h.world.snapshot.revision = h.world.main; await h.sync();
   const restored = await h.read(); assert.equal(restored.placement_view.organization.status, 'architecture_review');
   const exported = await h.request(h.path + '/export?version=2'); assert.equal(exported.status, 200);
   assert(exported.data.includes('# Atlas 架构讨论建议')); assert(exported.data.includes(advice.problem));

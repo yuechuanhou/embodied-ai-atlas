@@ -1,6 +1,7 @@
 import {record, requireValue} from './common.js';
 import {SITE} from './knowledge.js';
 import {organizationView} from './candidate-organization.js';
+import {reviewIsCurrent, reviewSnapshots} from './review-basis.js';
 
 // Presentation metadata belongs to the session, never to the model's context.
 export function sessionTitle(session, firstQuestion = '') {
@@ -35,7 +36,7 @@ export function validatedSessionPatch(body) {
   return patch;
 }
 
-export function candidateView(candidate, snapshot) {
+export function candidateView(candidate, snapshot, historicalSnapshot = null, architectureSnapshot = historicalSnapshot) {
   const placement = JSON.parse(candidate.placement_json);
   const article = snapshot?.articles.find(a => a.id === placement.article_id);
   const domain = snapshot?.domains.find(d => d.id === placement.primary_domain);
@@ -48,12 +49,21 @@ export function candidateView(candidate, snapshot) {
       id: t.id, title: t.title, url: articleLink(article, t.anchor),
     })) : [],
     topics_assigned: false,
-    organization: organizationView(placement, snapshot, candidate.version),
+    organization: organizationView(placement, snapshot, candidate.version, architectureSnapshot),
     unresolved: !!((placement.article_id && !article) || (placement.primary_domain && !domain)),
     domain_mismatch: !!(article && domain && article.primary_domain !== domain.id),
     snapshot_revision: snapshot?.revision || null,
     source_is_current: !!snapshot && candidate.source_revision === snapshot.revision,
     owner_edited: placement.owner_edited === true,
-    review_is_current: !!snapshot && placement.review?.snapshot_revision === snapshot.revision && placement.review?.candidate_version === candidate.version,
+    review_is_current: reviewIsCurrent(candidate, snapshot, historicalSnapshot),
   }};
+}
+
+export async function candidateViews(db, candidates, snapshot) {
+  const historical = await reviewSnapshots(db, candidates, snapshot);
+  return candidates.map(candidate => {
+    const placement = JSON.parse(candidate.placement_json);
+    return candidateView(candidate, snapshot, historical.get(placement.review?.snapshot_revision),
+      historical.get(placement.organization_resolution?.snapshot_revision));
+  });
 }

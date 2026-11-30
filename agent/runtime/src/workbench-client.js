@@ -94,7 +94,7 @@ function candidates(items) {
     }
     const details = node('details'); details.open = items.length === 1; details.append(node('summary', '查看候选正文'));
     const body = node('div', '', 'message-content'); body.append(renderMarkdown(candidate.draft_markdown, document)); details.append(body); card.append(details);
-    card.append(node('p', '来源版本 ' + candidate.source_revision.slice(0, 8) + (view.source_is_current ? ' · 当前快照' : ' · 与当前快照不同，入库前需核对'), 'candidate-warning'));
+    card.append(node('p', '原始快照 ' + candidate.source_revision.slice(0, 8) + (view.review_is_current ? ' · 相关依据核对有效' : view.source_is_current ? ' · 当前快照' : ' · 保留原始记录'), 'candidate-warning'));
     if (view.owner_edited) card.append(node('p', '已保留你的整理；后续模型草稿不会自动覆盖。', 'candidate-warning'));
     const actions = node('div', '', 'candidate-actions'), review = node('button', '审阅整理'); review.type = 'button'; review.dataset.candidateId = candidate.id;
     review.onclick = () => candidateEditor.open(candidate.id, review);

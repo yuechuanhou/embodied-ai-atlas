@@ -1,4 +1,5 @@
 import {exactKeys, requireValue, text} from './common.js';
+import {basisIsCurrent} from './review-basis.js';
 
 export const organizationLabels = {fits: '可按现有架构归档', unclassified: '归属待讨论', architecture_review: '需先讨论架构'};
 
@@ -27,11 +28,11 @@ export function defaultOrganization(domain) {
   return {status: domain ? 'fits' : 'unclassified', reason: domain ? '现有归属建议，入库前仍需核对。' : '尚无可靠归属，先保留私人候选。', advice: null};
 }
 
-export function organizationView(placement, snapshot, version) {
+export function organizationView(placement, snapshot, version, historicalSnapshot = null) {
   const raw = placement.organization || defaultOrganization(placement.primary_domain), resolution = placement.organization_resolution;
   const domainExists = !!snapshot?.domains.some(d => !d.auxiliary && d.id === placement.primary_domain);
   const resolved = domainExists && placement.owner_edited === true && resolution?.candidate_version === version &&
-    resolution.snapshot_revision === snapshot?.revision && resolution.primary_domain === placement.primary_domain && resolution.article_id === placement.article_id;
+    basisIsCurrent(placement, resolution, snapshot, historicalSnapshot) && resolution.primary_domain === placement.primary_domain && resolution.article_id === placement.article_id;
   const status = raw.status === 'architecture_review' && !resolved ? 'architecture_review' : domainExists ? 'fits' : 'unclassified';
   return {status, label: organizationLabels[status], reason: raw.reason, advice: raw.advice,
     architecture_resolved: resolved, blocks_proposal: status !== 'fits'};

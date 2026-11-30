@@ -276,6 +276,28 @@ test('private saving preserves unread source notes while ready status still requ
   assert.equal(ui.h.world.modelCalls.length, 0);
 });
 
+test('code-only updates keep source review folded and checked, while substantive edits clear confirmation', async t => {
+  const h = await publicationFixture(t);
+  h.world.main = 'b'.repeat(40); h.world.snapshot.revision = h.world.main; await h.sync();
+  const ui = await open(t, h), d = ui.d;
+  const provenance = [...d.querySelectorAll('.candidate-warning')].find(el => el.textContent.startsWith('原始快照'));
+  assert.match(provenance.textContent, /相关依据核对有效/);
+  assert(!provenance.textContent.includes('入库前需核对'));
+  d.querySelector('button[data-candidate-id]').click();
+  await until(() => !d.getElementById('candidate-save').disabled);
+  assert.equal(d.getElementById('candidate-confirm').checked, true);
+  assert.equal(d.getElementById('candidate-source-details').open, false);
+  assert.match(d.getElementById('candidate-source-summary').textContent, /直接复用/);
+  assert.match(d.getElementById('candidate-version').textContent, /来源核对仍有效/);
+  assert(!d.getElementById('candidate-version').textContent.includes('原始依据已变化'));
+  d.getElementById('candidate-supports').value = 'A changed scope requires actual review.';
+  d.getElementById('candidate-supports').dispatchEvent(new ui.dom.window.Event('input', {bubbles: true}));
+  assert.equal(d.getElementById('candidate-confirm').checked, false);
+  d.getElementById('candidate-cancel').click();
+  assert.equal((await h.request('/api/candidates/' + h.candidate)).data.candidate.version, 2);
+  assert.equal(h.world.modelCalls.length, 1); assert.deepEqual(ui.errors, []);
+});
+
 test('a stale candidate editor retains the local draft instead of overwriting a concurrent saved version', async t => {
   const ui = await reviewFixture(t), d = ui.d, detail = (await ui.h.request('/api/sessions/' + ui.id)).data.candidates[0];
   const remote = await ui.h.request('/api/candidates/' + detail.id, {method: 'PATCH', body: {version: 1, snapshot_revision: ui.h.world.snapshot.revision,

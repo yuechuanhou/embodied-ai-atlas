@@ -3,7 +3,7 @@ import {createAuthenticator, mutationGuard} from './auth.js';
 import {activeSnapshot, createKnowledgeSync, search} from './knowledge.js';
 import {modelConfiguration} from './model.js';
 import {sendMessage} from './chat.js';
-import {candidateView, sessionPinned, sessionTitle, validatedSessionPatch} from './session-view.js';
+import {candidateViews, sessionPinned, sessionTitle, validatedSessionPatch} from './session-view.js';
 import {candidateDetail, candidateFor, exportCandidate, saveCandidate} from './candidate-review.js';
 import {proposalRoute} from './proposal-preparation.js';
 import {createProposalValidation} from './proposal-validation.js';
@@ -110,7 +110,7 @@ export function createApplication({fetchImpl = fetch, renderWorkbench = null} = 
           const sources = action === 'export' ? (await db.prepare('SELECT DISTINCT s.* FROM source_records s JOIN candidate_sources c ON c.source_id=s.id JOIN knowledge_candidates k ON k.id=c.candidate_id WHERE k.session_id=? AND s.owner_id=?').bind(id, owner).all()).results : undefined;
           const snapshot = await activeSnapshot(db);
           return json({schema_version: 1, session: {...session, pinned: sessionPinned(session), title: sessionTitle(session, messages.find(m => m.role === 'user')?.body || '')}, messages,
-            candidates: candidates.map(c => candidateView(c, snapshot)), requests, ...(sources ? {sources} : {})}, 200,
+            candidates: await candidateViews(db, candidates, snapshot), requests, ...(sources ? {sources} : {})}, 200,
             action === 'export' ? {'Content-Disposition': 'attachment; filename="atlas-session-' + id + '.json"'} : {});
         }
         if (method === 'PATCH' && !action) {

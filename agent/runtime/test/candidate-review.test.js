@@ -65,7 +65,7 @@ test('placement and snapshot changes are checked against current taxonomy, never
   const saved = await h.save({snapshot_revision: h.world.snapshot.revision, status: 'ready', evidence}); assert.equal(saved.status, 200);
   assert.equal(saved.data.candidate.source_revision, 'a'.repeat(40)); assert.equal(saved.data.candidate.placement_view.review_is_current, true);
   h.world.snapshot = {...h.world.snapshot, revision: 'c'.repeat(40)}; h.world.main = 'c'.repeat(40); await h.sync();
-  assert.equal((await h.request(h.path)).data.candidate.placement_view.review_is_current, false);
+  assert.equal((await h.request(h.path)).data.candidate.placement_view.review_is_current, true);
 });
 
 test('a main revision ahead of public deployment blocks ready but allows private draft organization', async t => {
