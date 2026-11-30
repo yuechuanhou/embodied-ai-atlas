@@ -82,3 +82,14 @@ test('a scheduled tick progresses an approved release with the page closed and n
   await (await legacy.mf.getWorker()).scheduled({cron: '*/5 * * * *'});
   assert.equal(legacy.world.publication.writes.length, 3);
 });
+
+
+test('background checks retry only pre-write merge readiness and pause once real rules are satisfied', async t => {
+  const h = await automatic(t); await h.start(); h.world.publication.checks = 'success';
+  h.world.publication.pull = {mergeable: null, mergeable_state: 'unknown'};
+  const worker = await h.mf.getWorker(); await worker.scheduled({cron: '*/5 * * * *'});
+  assert.equal((await h.db.prepare('SELECT error_code FROM jobs').first()).error_code, 'publication_merge_not_ready');
+  assert.equal(h.world.publication.writes.length, 3);
+  h.world.publication.pull = {}; await worker.scheduled({cron: '*/5 * * * *'});
+  assert.equal(h.world.publication.writes.length, 4);
+});

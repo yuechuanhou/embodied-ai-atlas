@@ -651,3 +651,14 @@ test('the normal release preview uses one explicit publish button and restores v
   h.deploy(); refresh().click(); await until(() => d.querySelector('.publication-status')?.textContent.includes('网站与知识索引已更新'));
   assert.equal(h.world.modelCalls.length, 1); assert.equal(h.world.publication.writes.length, 4); assert.deepEqual(ui.errors, []);
 });
+
+
+test('reopening a saved needs-review result shows the missing material without generating again', async t => {
+  const h = await publicationFixture(t);
+  h.world.modelResponse = {...h.world.modelResponse, decision: 'needs_review', addition_markdown: '', reason: '缺少原始测量依据。', editorial_notes: '请补充测量条件。'};
+  await h.request('/api/candidates/' + h.candidate + '/proposals', {method: 'POST', body: {request_id: randomUUID(),
+    candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: 'open_pr', regenerate: true}});
+  const ui = await open(t, h), d = ui.d; d.querySelector('[data-proposal-candidate]').click();
+  await until(() => d.getElementById('proposal-error').textContent.includes('缺少原始测量依据'));
+  assert.equal(h.world.modelCalls.length, 2); assert.equal(h.world.publication.writes.length, 0); assert.deepEqual(ui.errors, []);
+});

@@ -224,7 +224,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
   async function scheduled(env) {
     const c = publicationConfiguration(env); if (!c) return;
     // One bounded job per tick. Legacy open_pr jobs never enter this route.
-    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (created_at>? AND error_code IS NULL AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
+    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (created_at>? AND (error_code IS NULL OR error_code='publication_merge_not_ready') AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
       .bind(epoch() - 3600).first();
     if (row) await refresh(env, c, parse(row));
   }
