@@ -112,15 +112,15 @@ export function conversationContext(messages, question, budget = HISTORY_CONTEXT
     const views = renderGroup(latest, question, cap, 'recent');
     selected.push({group: latest, views, cap}); used += size(views) + 1;
   }
+  if (prior && budget - used > 600) {
+    const cap = Math.min(2400, budget - used - 1), views = renderGroup(prior, question, cap, 'recent');
+    selected.push({group: prior, views, cap}); used += size(views) + 1;
+  }
   for (const {group} of related) {
     const cap = Math.min(2400, budget - used - 1);
     if (cap < 600) break;
     const views = renderGroup(group, question, cap, 'relevant');
     selected.push({group, views, cap}); used += size(views) + 1;
-  }
-  if (prior && budget - used > 600) {
-    const cap = Math.min(2400, budget - used - 1), views = renderGroup(prior, question, cap, 'recent');
-    selected.push({group: prior, views, cap}); used += size(views) + 1;
   }
   const unused = budget - used;
   if (selected.length && unused > 100) {

@@ -59,6 +59,17 @@ test('relevant older exchanges are recovered beyond eight messages and retain th
   assert(result.coverage.omitted_messages > 0); assert(result.history.length <= 8);
 });
 
+test('recent exchanges retain priority over older keyword matches when the history budget is tight', () => {
+  const messages = [message(1, 'user', 'context-priority older one'), message(2, 'assistant', 'context-priority '.repeat(1000)),
+    message(3, 'user', 'context-priority older two'), message(4, 'assistant', 'context-priority '.repeat(1000)),
+    message(5, 'user', 'First recent choice'), message(6, 'assistant', 'recent-first-condition'),
+    message(7, 'user', 'Second recent choice'), message(8, 'assistant', 'Recent explanation. '.repeat(1000) + '\nrecent-last-condition')];
+  const result = conversationContext(messages, 'Compare the context-priority choices', 6000);
+  assert(result.history.some(m => m.id === 'message-6' && m.body.includes('recent-first-condition')));
+  assert(result.history.some(m => m.id === 'message-8' && m.body.includes('recent-last-condition')));
+  assert(bytes(result.history) <= 6000);
+});
+
 test('a topic switch retrieves the matching old context rather than unrelated older assertions', () => {
   const messages = [message(1, 'user', 'Explain Bayesian inference'), message(2, 'assistant', 'Bayesian inference assumes a stated likelihood.'),
     message(3, 'user', 'Explain nutrition'), message(4, 'assistant', 'Nutrition-example-unrelated'),
