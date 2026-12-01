@@ -2,6 +2,8 @@
 
 Orbit 的伴读、阅读侧栏与研究模式使用同一份会话界面，保留已有 pin/rename/delete。公开阅读与私人会话的联动、同源身份边界和部署顺序见 [READING.md](READING.md)。
 
+学习问答单独遵循 [学习回答规范](LEARNING_RESPONSE_GUIDE.md)。构建检查紧凑运行时规则与规范中的维护源一致；学习回答按问题深度展开，自动候选保持精炼，文章准备仍用独立行文标准。检索围绕命中位置选原文并去重，最多四个直接结果、四条一跳知识关系和两个补充来源，总引用不超过六条。关系是当前图谱的组织信息，不自动证明技术结论，也不授权修改架构。`/api/status` 的 `learning` 字段报告代码中的策略版本与输出上限；它不代表真实回答质量已验收。
+
 状态：**Owner 已确认 PR #13 部署后的 Claude 问答、私人候选生成以及刷新恢复通过验收**。后续三模式、会话管理与候选审阅已包含在 PR #19 的核实部署中，当前版本的完整实机验收仍待记录。部署和验收证据统一见 [运行验收与恢复](../operations/README.md)，更新方式见 [UPDATE.md](UPDATE.md)。此目录与公开 Pages 阅读网站分离，不属于 Personal OS 主应用；仍没有 GitHub 写入或正式发布接口。
 
 受环境网络限制时，[GitHub D1 首次接入](GITHUB_SETUP.md) 已在 Owner 配置 Environment Secrets、审阅合并并手动启动后成功运行。[Worker 首次创建流程](WORKER_SETUP.md) 仅负责初次创建；已接入的线上 Worker 使用独立的 [代码更新流程](UPDATE.md)，不随普通推送部署。

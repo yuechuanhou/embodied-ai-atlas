@@ -91,7 +91,7 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
   requireValue(draftDigest === evidence.content_digest && draftDigest === attestation.draft_digest &&
     evidence.revision === attestation.snapshot_revision && evidence.metadata.candidate_version === candidate.version &&
     evidence.metadata.verification === 'owner_attested', 409, 'proposal_evidence_required');
-  const config = modelConfiguration(env); requireValue(config.ready, 409, 'proposal_model_required');
+  const config = modelConfiguration(env, 'proposal'); requireValue(config.ready, 409, 'proposal_model_required');
   const catalog = (await db.prepare("SELECT id,title FROM knowledge_candidates WHERE owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 30").bind(owner).all()).results;
   const input = proposalInput({files, candidate, evidence, article, snapshot, catalog});
   const reuseKey = await sha256(canonical({kind: 'proposal_preparation_v2', candidate_id: candidate.id,

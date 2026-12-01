@@ -43,6 +43,8 @@ test('a real Worker prepares private exact append-only v1 envelopes compatible w
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM approvals').first()).n, 0);
   assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM jobs').first()).n, 0);
   const request = h.world.modelCalls[0].request;
+  assert.equal(request.max_tokens, 4096);
+  assert(!request.system.includes('Teach for systematic understanding'));
   assert(request.system.includes('CONTENT_STYLE_GUIDE.md')); assert(request.system.includes('本次叙事')); assert(!request.system.includes('部署与模块边界')); assert(Buffer.byteLength(request.system) < 14000);
   const input = JSON.parse(request.messages[0].content); assert.equal(input.target_article.markdown, h.article.markdown);
   assert.equal(input.evidence.fetched_by_agent, false); assert.equal(input.evidence.verification, 'owner_attested');

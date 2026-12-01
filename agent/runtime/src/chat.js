@@ -1,6 +1,6 @@
 import {ApiError, canonical, epoch, exactKeys, requireValue, sha256, text, uid} from './common.js';
 import {modelConfiguration, modelInput, callMeteredModel, validateModelResult} from './model.js';
-import {readingContext, search} from './knowledge.js';
+import {learningRetrieval, readingContext} from './knowledge.js';
 import {defaultOrganization} from './candidate-organization.js';
 
 export async function sendMessage({body, sessionId, ownerId, env, snapshot, fresh, fetchImpl}) {
@@ -39,7 +39,7 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       db.prepare("INSERT INTO messages(id,session_id,sequence,role,body,status,metadata_json,created_at) VALUES(?,?,?,'user',?,'complete',?,?)")
         .bind(requestId + ':user', sessionId, sequence, body.message, canonical({reading_context: context, selected_text: selected, revision: snapshot.revision}), now),
     ]);
-    const sources = search(snapshot, body.message, 6, context), config = modelConfiguration(env);
+    const {sources, connections} = learningRetrieval(snapshot, body.message, context), config = modelConfiguration(env);
     const catalog = (await db.prepare("SELECT id,title,placement_json FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 12")
       .bind(sessionId, ownerId).all()).results;
     let result, modelUsage = null, mode = 'retrieval';
@@ -48,7 +48,8 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
         .bind(sessionId, sequence).all()).results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 800), revision: JSON.parse(message.metadata_json).revision || null}));
       const input = modelInput({question: body.message, selectedText: selected, context, history,
         sources: sources.map(s => ({source_id: s.source_id, article_id: s.article_id, topic_id: s.topic_id,
-          primary_domain: s.primary_domain, anchor: s.anchor, title: s.title, excerpt: s.excerpt.slice(0, 1000)})), candidates: catalog, snapshot});
+          primary_domain: s.primary_domain, anchor: s.anchor, title: s.title, excerpt: s.excerpt,
+          url: s.url, retrieval_kind: s.retrieval_kind})), candidates: catalog, snapshot, connections});
       const reservation = new TextEncoder().encode(input.instructions + input.input).length + config.outputTokens + 1024;
       requireValue(reservation <= config.tokenLimit, 429, 'daily_model_budget_exceeded');
       const day = new Date(now * 1000).toISOString().slice(0, 10);
