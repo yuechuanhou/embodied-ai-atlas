@@ -3,6 +3,7 @@ import {createAuthenticator, mutationGuard} from './auth.js';
 import {activeSnapshot, createKnowledgeSync, search} from './knowledge.js';
 import {modelConfiguration} from './model.js';
 import {LEARNING_POLICY_VERSION} from './learning-policy.js';
+import {CONVERSATION_CONTEXT_VERSION, HISTORY_SCAN_LIMIT} from './conversation-context.js';
 import {sendMessage} from './chat.js';
 import {candidateViews, sessionPinned, sessionTitle, validatedSessionPatch} from './session-view.js';
 import {candidateDetail, candidateFor, exportCandidate, saveCandidate} from './candidate-review.js';
@@ -42,7 +43,8 @@ export function createApplication({fetchImpl = fetch, renderWorkbench = null} = 
         return json({signed_in: true, sync: {...sync, index_revision: snapshot?.revision || null,
           stale: !!sync.error_code || sync.checked_at < epoch() - 60},
           model: {ready: config.ready, provider: config.provider}, learning: {policy_version: LEARNING_POLICY_VERSION,
-            output_token_limit: config.outputTokens, retrieval: 'matched-excerpts-and-topic-connections'},
+            output_token_limit: config.outputTokens, retrieval: 'matched-excerpts-and-topic-connections',
+            context_selector: CONVERSATION_CONTEXT_VERSION, history_scan_limit: HISTORY_SCAN_LIMIT},
           usage: {...(usage || {calls: 0, reserved_tokens: 0}), token_limit: config.tokenLimit || null, call_limit: config.callLimit || null, accounting: 'conservative_budget_not_invoice'}});
       }
       if (pathname === '/api/sync' && method === 'POST') {

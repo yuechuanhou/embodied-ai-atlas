@@ -99,7 +99,7 @@ export function createKnowledgeSync(fetchImpl) {
 }
 
 const normalized = text => text.normalize('NFKC').toLowerCase();
-function queryTerms(query) {
+export function queryTerms(query) {
   const ignored = new Set(['如何', '什么', '一个', '学习', '知识', '了解', '帮我', '这个', '当前', '网站', '介绍',
     '解释', '这一', '一段', '这段', '段落', '一下', 'explain', 'this', 'that', 'section', 'please', 'what', 'does', 'mean', 'the', 'it',
     'how', 'why', 'is', 'are', 'was', 'were', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'from', 'can', 'could', 'would', 'should', 'do', 'did', 'tell', 'about', 'work', 'works', 'between']);

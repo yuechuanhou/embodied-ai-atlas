@@ -136,7 +136,7 @@ test('a real Worker turn supplies graph evidence in one call, persists the full 
   const response = await h.request(path, {method: 'POST', body});
   assert.equal(response.status, 200); assert.equal(h.world.modelCalls.length, 1);
   const request = h.world.modelCalls[0].request, input = JSON.parse(request.messages[0].content);
-  assert.equal(request.max_tokens, 6144); assert.equal(input.learning_policy_version, 'learning-v1');
+  assert.equal(request.max_tokens, 6144); assert.equal(input.learning_policy_version, 'learning-v2');
   assert(input.knowledge_connections.some(c => c.from.topic_id === 'vio' && c.to.topic_id === 'imu'));
   assert(input.sources.every(source => source.url.startsWith(SITE) && ['matched', 'related'].includes(source.retrieval_kind)));
   const restored = (await h.request('/api/sessions/' + sessionId)).data;
@@ -144,6 +144,6 @@ test('a real Worker turn supplies graph evidence in one call, persists the full 
   assert.deepEqual((await h.request(path, {method: 'POST', body})).data, response.data);
   assert.equal(h.world.modelCalls.length, 1);
   const status = (await h.request('/api/status')).data;
-  assert.equal(status.learning.policy_version, 'learning-v1'); assert.equal(status.learning.output_token_limit, 6144);
+  assert.equal(status.learning.policy_version, 'learning-v2'); assert.equal(status.learning.output_token_limit, 6144);
   assert.equal(status.usage.calls, 1);
 });
