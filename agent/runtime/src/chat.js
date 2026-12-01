@@ -2,6 +2,7 @@ import {ApiError, canonical, epoch, exactKeys, requireValue, sha256, text, uid} 
 import {modelConfiguration, modelInput, callMeteredModel, validateModelResult} from './model.js';
 import {learningRetrieval, readingContext} from './knowledge.js';
 import {defaultOrganization} from './candidate-organization.js';
+import {HISTORY_SCAN_LIMIT} from './conversation-context.js';
 
 export async function sendMessage({body, sessionId, ownerId, env, snapshot, fresh, fetchImpl}) {
   requireValue(exactKeys(body, ['request_id', 'message', 'reading_context', 'selected_text']) &&
@@ -42,14 +43,16 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
     const {sources, connections} = learningRetrieval(snapshot, body.message, context), config = modelConfiguration(env);
     const catalog = (await db.prepare("SELECT id,title,placement_json FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 12")
       .bind(sessionId, ownerId).all()).results;
-    let result, modelUsage = null, mode = 'retrieval';
+    let result, modelUsage = null, contextUsage = null, mode = 'retrieval';
     if (config.ready && fresh) {
-      const history = (await db.prepare("SELECT role,body,metadata_json FROM messages WHERE session_id=? AND sequence<? AND status='complete' ORDER BY sequence DESC LIMIT 8")
-        .bind(sessionId, sequence).all()).results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 800), revision: JSON.parse(message.metadata_json).revision || null}));
+      const history = (await db.prepare("SELECT m.id,m.sequence,m.role,m.body,m.metadata_json FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.session_id=? AND s.owner_id=? AND m.sequence<? AND m.status='complete' ORDER BY m.sequence DESC LIMIT ?")
+        .bind(sessionId, ownerId, sequence, HISTORY_SCAN_LIMIT).all()).results.reverse().map(message => ({id: message.id,
+          sequence: message.sequence, role: message.role, body: message.body, revision: JSON.parse(message.metadata_json).revision || null}));
       const input = modelInput({question: body.message, selectedText: selected, context, history,
         sources: sources.map(s => ({source_id: s.source_id, article_id: s.article_id, topic_id: s.topic_id,
           primary_domain: s.primary_domain, anchor: s.anchor, title: s.title, excerpt: s.excerpt,
           url: s.url, retrieval_kind: s.retrieval_kind})), candidates: catalog, snapshot, connections});
+      contextUsage = input.context_usage;
       const reservation = new TextEncoder().encode(input.instructions + input.input).length + config.outputTokens + 1024;
       requireValue(reservation <= config.tokenLimit, 429, 'daily_model_budget_exceeded');
       const day = new Date(now * 1000).toISOString().slice(0, 10);
@@ -91,11 +94,11 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       }
     }
     const output = {request_id: requestId, answer: result.answer, citations, candidate_id: candidateId,
-      model_usage: modelUsage, mode, revision: snapshot.revision, freshness: fresh ? 'current' : 'stale'};
+      model_usage: modelUsage, context_usage: contextUsage, mode, revision: snapshot.revision, freshness: fresh ? 'current' : 'stale'};
     statements.unshift(db.prepare('INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN active_request_id=? AND lease_until>=? THEN 1 ELSE 0 END FROM sessions WHERE id=? AND owner_id=?')
       .bind(requestId, requestId, epoch(), sessionId, ownerId));
     statements.push(db.prepare("INSERT INTO messages(id,session_id,sequence,role,body,status,citations_json,metadata_json,created_at) VALUES(?,?,?,'assistant',?,'complete',?,?,?)")
-      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId, model_usage: modelUsage}), epoch()));
+      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId, model_usage: modelUsage, context_usage: contextUsage}), epoch()));
     statements.push(db.prepare("UPDATE runtime_requests SET status='completed',response_json=?,updated_at=? WHERE id=? AND owner_id=?").bind(canonical(output), epoch(), requestId, ownerId));
     statements.push(db.prepare('UPDATE sessions SET active_request_id=NULL,lease_until=NULL,updated_at=? WHERE id=? AND owner_id=? AND active_request_id=?').bind(epoch(), sessionId, ownerId, requestId));
     statements.push(db.prepare('DELETE FROM runtime_commit_guards WHERE request_id=?').bind(requestId));
