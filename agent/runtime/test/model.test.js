@@ -16,7 +16,7 @@ test('Sonnet learning requests reserve a bounded JSON output budget without up-f
     assert.equal(options.headers['anthropic-version'], '2026-10-21');
     assert.equal(options.redirect, 'manual');
     const body = JSON.parse(options.body);
-    assert.equal(body.max_tokens, 4096);
+    assert.equal(body.max_tokens, 6144);
     assert.deepEqual(body.thinking, {type: 'between_tools'});
     assert.equal(body.output_config.effort, 'medium');
     assert.equal(body.output_config.format.type, 'json_schema');
@@ -58,10 +58,10 @@ test('structured output still needs local source and placement validation', asyn
 
 test('OpenAI output budget and storage policy remain explicit', async () => {
   const openaiEnv = {...env, MODEL_PROVIDER: 'openai'}, config = modelConfiguration(openaiEnv);
-  assert.equal(config.outputTokens, 1536);
+  assert.equal(config.outputTokens, 4096);
   await callModel(openaiEnv, config, input, async (_url, options) => {
     const body = JSON.parse(options.body);
-    assert.equal(body.max_output_tokens, 1536); assert.equal(body.store, false);
+    assert.equal(body.max_output_tokens, 4096); assert.equal(body.store, false);
     return Response.json({status: 'completed', output: [{content: [{type: 'output_text', text: JSON.stringify(value)}]}]});
   });
   await assert.rejects(callModel(openaiEnv, config, input, async () => Response.json({status: 'incomplete',

@@ -99,32 +99,133 @@ export function createKnowledgeSync(fetchImpl) {
 }
 
 const normalized = text => text.normalize('NFKC').toLowerCase();
+function queryTerms(query) {
+  const ignored = new Set(['如何', '什么', '一个', '学习', '知识', '了解', '帮我', '这个', '当前', '网站', '介绍',
+    '解释', '这一', '一段', '这段', '段落', '一下', 'explain', 'this', 'that', 'section', 'please', 'what', 'does', 'mean', 'the', 'it',
+    'how', 'why', 'is', 'are', 'was', 'were', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'from', 'can', 'could', 'would', 'should', 'do', 'did', 'tell', 'about', 'work', 'works', 'between']);
+  const focusedQuery = normalized(query).replace(/为什么|是什么|什么是|有什么|怎么样|怎么|如何|哪些|什么|一个|学习|知识|了解|帮我|这个|当前|网站|介绍|解释|这一|一段|这段|段落|一下|关系|影响|不同/g, ' ');
+  return [...new Set((focusedQuery.match(/[a-z][a-z0-9_-]{1,}|[\u3400-\u9fff]{2,}/g) || []).flatMap(t =>
+    /^[a-z]/.test(t) ? [t] : Array.from({length: t.length - 1}, (_, i) => t.slice(i, i + 2))))]
+    .filter(t => !ignored.has(t)).sort((a, b) => Number(/^[a-z]/.test(b)) - Number(/^[a-z]/.test(a))).slice(0, 64);
+}
+const has = (text, term) => /^[a-z0-9_-]{2,3}$/.test(term) ? new RegExp('(^|[^a-z0-9])' + term + '($|[^a-z0-9])').test(text) : text.includes(term);
+
+// Every excerpt is one contiguous slice of the original source. Prefer a window
+// around actual query hits rather than the beginning of a long section.
+function matchedExcerpt(value, terms, length = 1200) {
+  if (value.length <= length) return value;
+  const body = normalized(value), positions = new Set([0]);
+  for (const term of terms) {
+    let at = body.indexOf(term), count = 0;
+    while (at !== -1 && count++ < 4 && positions.size < 48) {
+      positions.add(Math.max(0, Math.min(value.length - length, at - Math.min(240, Math.floor(length / 4)))));
+      at = body.indexOf(term, at + term.length);
+    }
+  }
+  let start = 0, best = -1;
+  for (const position of positions) {
+    const window = normalized(value.slice(position, position + length));
+    const score = terms.reduce((sum, term) => sum + (has(window, term) ? Math.min(term.length, 8) : 0), 0);
+    if (score > best) {start = position; best = score;}
+  }
+  return value.slice(start, start + length);
+}
+
+export function excerptForQuery(value, query, length = 1200) {
+  return matchedExcerpt(value, queryTerms(query), length);
+}
+
+function sourceFor(snapshot, article, section, topic, terms, score = 0, retrievalKind = 'matched') {
+  const anchor = section.anchor;
+  return {source_id: article.id + (anchor ? ':' + anchor : ''), article_id: article.id,
+    topic_id: topic?.id || article.id, anchor, title: section.title, primary_domain: article.primary_domain,
+    revision: snapshot.revision, excerpt: matchedExcerpt(section.text, terms), content_digest: article.content_digest,
+    score, retrieval_kind: retrievalKind,
+    url: SITE + '?page=' + encodeURIComponent(article.id) + (anchor ? '#' + encodeURIComponent(anchor) : '')};
+}
+
 export function search(snapshot, query, limit = 6, context = {}) {
   const focusedTopic = snapshot.topics.find(t => t.id === context.topic_id);
   const focusedArticle = context.article_id || focusedTopic?.article;
   const focusedAnchor = context.anchor || focusedTopic?.anchor || null;
-  const ignored = new Set(['如何', '什么', '一个', '学习', '知识', '了解', '帮我', '这个', '当前', '网站', '介绍',
-    '解释', '这一', '一段', '这段', '段落', '一下', 'explain', 'this', 'that', 'section', 'please', 'what', 'does', 'mean', 'the', 'it']);
-  const terms = [...new Set((normalized(query).match(/[a-z][a-z0-9_-]{1,}|[\u3400-\u9fff]{2,}/g) || []).flatMap(t =>
-    /^[a-z]/.test(t) ? [t] : Array.from({length: t.length - 1}, (_, i) => t.slice(i, i + 2))))].filter(t => !ignored.has(t));
-  const has = (text, term) => /^[a-z0-9_-]{2,3}$/.test(term) ? new RegExp('(^|[^a-z0-9])' + term + '($|[^a-z0-9])').test(text) : text.includes(term);
+  const terms = queryTerms(query);
   const hits = [];
   for (const article of snapshot.articles) {
     for (const section of [{anchor: null, title: article.title, text: article.text}, ...article.sections]) {
       const topic = snapshot.topics.find(t => t.article === article.id && t.anchor === section.anchor);
-      const title = normalized([section.title, topic?.title, ...(topic?.aliases || [])].join(' '));
+      const identity = normalized([topic?.title, ...(topic?.aliases || [])].join(' '));
+      const title = normalized([section.title, identity].join(' '));
       const body = normalized(section.text);
-      const score = terms.reduce((sum, term, i) => sum + (has(title, term) ? 20 + terms.length - i : 0) + (has(body, term) ? 1 : 0), 0) +
+      const score = terms.reduce((sum, term) => sum + (has(title, term) ? (/^[a-z]/.test(term) ? 80 : 12) : 0) +
+        (has(identity, term) ? (/^[a-z]/.test(term) ? 80 : 12) : 0) +
+        (has(body, term) ? (/^[a-z]/.test(term) ? 24 : 3) : 0), 0) +
         (article.id === focusedArticle && section.anchor === focusedAnchor ? 12 : 0);
       if (!score) continue;
-      const anchor = section.anchor;
-      hits.push({source_id: article.id + (anchor ? ':' + anchor : ''), article_id: article.id, topic_id: topic?.id || article.id,
-        anchor, title: section.title, primary_domain: article.primary_domain, revision: snapshot.revision,
-        excerpt: section.text.slice(0, 1800), content_digest: article.content_digest, score,
-        url: SITE + '?page=' + encodeURIComponent(article.id) + (anchor ? '#' + encodeURIComponent(anchor) : '')});
+      hits.push(sourceFor(snapshot, article, section, topic, terms, score));
     }
   }
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  const sectionArticles = new Set(hits.filter(hit => hit.anchor).map(hit => hit.article_id));
+  const ranked = hits.filter(hit => hit.anchor || !sectionArticles.has(hit.article_id))
+    .sort((a, b) => b.score - a.score || (a.source_id < b.source_id ? -1 : a.source_id > b.source_id ? 1 : 0));
+  const unique = ranked.filter((hit, index) => !ranked.slice(0, index).some(prior => prior.article_id === hit.article_id &&
+    prior.excerpt === hit.excerpt));
+  const selected = [], counts = new Map();
+  // Reserve room for different articles without throwing away strong additional
+  // sections when there are no other relevant articles.
+  for (const hit of unique) {
+    if (selected.length === limit) break;
+    if ((counts.get(hit.article_id) || 0) >= 2) continue;
+    selected.push(hit); counts.set(hit.article_id, (counts.get(hit.article_id) || 0) + 1);
+  }
+  for (const hit of unique) {
+    if (selected.length === limit) break;
+    if (!selected.includes(hit)) selected.push(hit);
+  }
+  return selected;
+}
+
+const relationMeanings = {
+  depends_on: 'from depends on to', enables: 'from enables to',
+  part_of: 'from is part of to', compares_with: 'from is compared with to',
+};
+function topicLocation(snapshot, topicId) {
+  const topic = snapshot.topics.find(t => t.id === topicId);
+  const article = topic && snapshot.articles.find(a => a.id === topic.article);
+  if (!article || topic.anchor && !article.sections.some(s => s.anchor === topic.anchor)) return null;
+  return {topic_id: topic.id, title: topic.title, article_id: article.id, anchor: topic.anchor || null,
+    url: SITE + '?page=' + encodeURIComponent(article.id) + (topic.anchor ? '#' + encodeURIComponent(topic.anchor) : '')};
+}
+
+export function learningRetrieval(snapshot, query, context = {}) {
+  const sources = search(snapshot, query, 4, context), connections = [], seen = new Set();
+  const seeds = new Set(sources.slice(0, 3).filter(source => source.score >= sources[0].score / 2).map(source => source.topic_id));
+  // Only one hop from relevant hits. Reading a different article does not force
+  // unrelated graph neighbors into a question with explicit keyword matches.
+  for (const seed of seeds) {
+    for (const relation of (Array.isArray(snapshot.relations) ? snapshot.relations : [])) {
+      if (!record(relation) || !Object.hasOwn(relationMeanings, relation.type) || relation.from !== seed && relation.to !== seed) continue;
+      const key = relation.from + ':' + relation.type + ':' + relation.to;
+      const from = topicLocation(snapshot, relation.from), to = topicLocation(snapshot, relation.to);
+      if (!from || !to || from.topic_id === to.topic_id || seen.has(key) || connections.length >= 4) continue;
+      seen.add(key); connections.push({from, type: relation.type, to, meaning: relationMeanings[relation.type]});
+    }
+  }
+  const terms = queryTerms(query);
+  let added = 0;
+  for (const connection of connections) {
+    for (const location of [connection.from, connection.to]) {
+      if (sources.length >= 6 || added >= 2 || seeds.has(location.topic_id)) continue;
+      const sourceId = location.article_id + (location.anchor ? ':' + location.anchor : '');
+      if (sources.some(source => source.source_id === sourceId)) continue;
+      const article = snapshot.articles.find(a => a.id === location.article_id);
+      const section = location.anchor ? article.sections.find(s => s.anchor === location.anchor) :
+        {anchor: null, title: article.title, text: article.text};
+      if (!section?.text) continue;
+      sources.push(sourceFor(snapshot, article, section, {id: location.topic_id}, terms, 0, 'related'));
+      added++;
+    }
+  }
+  return {sources, connections};
 }
 
 export function readingContext(value, snapshot) {

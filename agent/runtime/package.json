@@ -6,9 +6,11 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "npm run build:client && WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --config wrangler.jsonc --outdir ../../.preview/private-worker",
-    "build:stage": "npm run build:client && node scripts/stage-worker.js --dry-run",
-    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "build": "npm run policy:check && npm run build:client && WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --config wrangler.jsonc --outdir ../../.preview/private-worker",
+    "build:stage": "npm run policy:check && npm run build:client && node scripts/stage-worker.js --dry-run",
+    "test": "npm run policy:check && node --test --test-concurrency=1 test/*.test.js",
+    "policy:build": "node scripts/build-learning-policy.js",
+    "policy:check": "node scripts/build-learning-policy.js --check",
     "build:client": "node scripts/build-client.js",
     "build:gateway": "WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --config wrangler.validation-gateway.jsonc --outdir ../../.preview/validation-gateway"
   },
