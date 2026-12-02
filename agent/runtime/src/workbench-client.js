@@ -3,6 +3,7 @@ import {AGENT_NAME, createReadingView} from './reading-view.js';
 import {createCandidateEditor} from './candidate-editor.js';
 import {createProposalEditor} from './proposal-editor.js';
 import {candidateAdvice} from './candidate-advice.js';
+import {knowledgeOnlyNote} from './article-body.js';
 
 const get = id => document.getElementById(id);
 const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
@@ -77,9 +78,8 @@ function candidates(items) {
   }
   for (const candidate of items) {
     const view = candidate.placement_view || {}, card = node('section', '', 'candidate');
-    const evidence = {insufficient: '待查证', checked: '已核验来源', owner_experience: '个人经验'}[candidate.evidence_status] || '待查证';
-    const state = {captured: '已记录', researching: '待查证', drafting: '整理中', ready: '已整理 · 待正式提案', dismissed: '暂不采用'}[candidate.status] || '待查证';
-    card.append(node('h3', candidate.title), node('p', state + ' · ' + (view.review_is_current ? '本人已核对来源范围' : view.owner_edited && candidate.evidence_status !== 'insufficient' ? '需重新核对' : evidence) + ' · v' + candidate.version, 'candidate-state'));
+    const state = {captured: '学习笔记', researching: '学习笔记', drafting: '整理中', ready: '已选择整理', dismissed: '暂不采用'}[candidate.status] || '学习笔记';
+    card.append(node('h3', candidate.title), node('p', state + ' · v' + candidate.version, 'candidate-state'));
     const metadata = node('dl', '', 'metadata');
     function row(label, value) {metadata.append(node('dt', label)); const dd = node('dd'); dd.append(typeof value === 'string' ? document.createTextNode(value) : value); metadata.append(dd); return dd;}
     const domain = row('Primary Domain', view.domain?.title || '尚未归类'); if (view.domain) domain.append(node('code', view.domain.id));
@@ -93,16 +93,16 @@ function candidates(items) {
       const list = node('div', '', 'reference-topics'); for (const topic of view.article_topics) list.append(safeLink(topic.title, topic.url)); refs.append(list, node('p', '仅供参考，尚未分配给此候选。', 'candidate-warning')); card.append(refs);
     }
     const details = node('details'); details.open = items.length === 1; details.append(node('summary', '查看候选正文'));
-    const body = node('div', '', 'message-content'); body.append(renderMarkdown(candidate.draft_markdown, document)); details.append(body); card.append(details);
-    card.append(node('p', '原始快照 ' + candidate.source_revision.slice(0, 8) + (view.review_is_current ? ' · 相关依据核对有效' : view.source_is_current ? ' · 当前快照' : ' · 保留原始记录'), 'candidate-warning'));
+    const body = node('div', '', 'message-content'); body.append(renderMarkdown(knowledgeOnlyNote(candidate.draft_markdown), document)); details.append(body); card.append(details);
+    card.append(node('p', '原始快照 ' + candidate.source_revision.slice(0, 8) + (view.source_is_current ? ' · 当前快照' : ' · 保留原始记录'), 'candidate-warning'));
     if (view.owner_edited) card.append(node('p', '已保留你的整理；后续模型草稿不会自动覆盖。', 'candidate-warning'));
     const actions = node('div', '', 'candidate-actions'), review = node('button', '审阅整理'); review.type = 'button'; review.dataset.candidateId = candidate.id;
     review.onclick = () => candidateEditor.open(candidate.id, review);
     const download = node('a', '导出 Markdown'); download.href = '/api/candidates/' + candidate.id + '/export?version=' + candidate.version; download.download = '';
     const canPrepare = !view.organization?.blocks_proposal && !!view.article;
-    const proposal = node('button', candidate.status === 'ready' && view.review_is_current ? '查看成稿' : '整理成稿'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
+    const proposal = node('button', candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? '查看成稿' : '整理成稿'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
     proposal.hidden = !canPrepare;
-    proposal.onclick = () => candidate.status === 'ready' && view.review_is_current ? proposalEditor.open(candidate, proposal) : candidateEditor.open(candidate.id, proposal);
+    proposal.onclick = () => candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? proposalEditor.open(candidate, proposal) : candidateEditor.open(candidate.id, proposal);
     actions.append(review, download, proposal); card.append(actions);
     target.append(card);
   }

@@ -42,3 +42,13 @@ export function knowledgeOnlyAddition(markdown) {
     return line;
   }).join('\n');
 }
+
+// Standalone source-verification disclaimers belong to workflow metadata.
+// Preserve scientific limitations about methods, experiments and observations.
+export function knowledgeOnlyNote(markdown) {
+  return knowledgeOnlyAddition(markdown).split(/\r?\n/).filter(line => {
+    const parenthetic = /^\s*[（(]([^()（）\n]{1,400})[）)]\s*$/.exec(line);
+    return !parenthetic || !(/模型(?:提供|生成|补充)|由\s*(?:ai|orbit|claude|chatgpt)/iu.test(parenthetic[1]) &&
+      /(?:未经|未获|尚未).*(?:atlas|orbit|来源|站内).*(?:验证|核验|核实)/iu.test(parenthetic[1]));
+  }).join('\n');
+}

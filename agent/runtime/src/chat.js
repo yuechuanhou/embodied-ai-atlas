@@ -3,6 +3,7 @@ import {modelConfiguration, modelInput, callMeteredModel, validateModelResult} f
 import {learningRetrieval, readingContext} from './knowledge.js';
 import {defaultOrganization} from './candidate-organization.js';
 import {HISTORY_SCAN_LIMIT} from './conversation-context.js';
+import {knowledgeOnlyNote} from './article-body.js';
 
 export async function sendMessage({body, sessionId, ownerId, env, snapshot, fresh, fetchImpl}) {
   requireValue(exactKeys(body, ['request_id', 'message', 'reading_context', 'selected_text']) &&
@@ -83,7 +84,7 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       // turns. The original draft remains available for explicit Owner review.
       if (!prior || JSON.parse(prior.placement_json).owner_edited !== true && !['ready', 'dismissed'].includes(prior.status)) {
       statements.push(db.prepare("INSERT INTO knowledge_candidates(id,owner_id,session_id,title,dedup_key,status,evidence_status,draft_markdown,placement_json,source_revision,created_at,updated_at) VALUES(?,?,?,?,?,'researching','insufficient',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,draft_markdown=excluded.draft_markdown,placement_json=excluded.placement_json,source_revision=excluded.source_revision,version=version+1,updated_at=excluded.updated_at")
-        .bind(candidateId, ownerId, sessionId, candidate.title, prior?.dedup_key || dedup, candidate.markdown,
+        .bind(candidateId, ownerId, sessionId, candidate.title, prior?.dedup_key || dedup, knowledgeOnlyNote(candidate.markdown),
           canonical({article_id: candidate.article_id, primary_domain: candidate.primary_domain, unverified: true,
             organization: candidate.organization || defaultOrganization(candidate.primary_domain)}), snapshot.revision, now, now));
       const sourceId = await sha256(ownerId + ':' + requestId + ':inference');

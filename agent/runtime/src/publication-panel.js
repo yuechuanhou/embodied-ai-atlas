@@ -5,7 +5,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
     awaiting_resume: '已核对完成的阶段 · 可继续原任务', pending: '公开 PR 已创建 · CI 检查中', passed: 'CI 检查通过 · 待独立确认合并',
     failed: 'CI 未通过 · PR 内容已经公开，尚未上线', outcome_unknown: '执行结果待核对 · 暂不重复创建',
     closed: '公开 PR 已关闭', base_changed: 'main 已变化 · 需要重新核对', merged_externally: 'PR 已在外部合并 · 部署与索引尚需核对', deploying: '已合并 · 正在核对部署与知识索引', published: '已发布 · 网站与知识索引已更新', deployment_changed: '合并后 main 又有更新 · 请核对最新网站', publication_merge_not_ready: 'GitHub 合并条件尚未就绪 · 等待下次核对'};
-  const errors = {publication_review_required: '请先核对技术依据、行文和全部公开内容。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
+  const errors = {publication_review_required: '请确认这一版正文可以公开放入网站。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
     proposal_workflow_content: '此版本正文包含私人整理或发布流程说明，请返回重新整理后审阅。',
     publication_scope_changed: '拟公开内容已变化，请重新打开审阅。', publication_reconcile_required: '请先核对已有任务，避免重复创建。',
     publication_not_configured: '创建 PR 的服务身份尚未接入。', publication_approval_expired: '原批准已到期，请保留已完成阶段并重新核对。',
@@ -47,7 +47,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
         finally {busy = false; onBusy(false); render();}
       }; actions.append(scope);
     }
-    root.append(actions, node('p', auto ? '点击发布即表示你已审阅正文、依据、行文及公开范围，并授权这一版在 CI 通过后自动合并上线。私人笔记和编辑备注保持私有；失败或版本变化时暂停。' : '点击即表示你已审阅并允许以上内容公开；本次只创建 PR，用于测试，不会自动合并。', 'muted'));
+    root.append(actions, node('p', auto ? '确认后将这一版正文放入网站；系统自动检查、合并和发布。私人笔记与整理备注保持私有。' : '点击即表示你已审阅并允许以上内容公开；本次只创建 PR，用于测试，不会自动合并。', 'muted'));
     if (state?.error_code) root.append(node('p', errors[state.error_code] || '阶段尚未完成：' + state.error_code, 'dialog-error'));
   }
   function schedule(ticket) {
@@ -72,7 +72,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
     busy = true; onBusy(true); render();
     try {
       const next = await api(path(), 'POST', {...state.binding, public_digest: state.preview.public_digest,
-        technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true, release_scope: state.release_scope || 'open_pr', ...(resume ? {resume: true} : {})});
+        content_confirmed: true, public_scope_confirmed: true, release_scope: state.release_scope || 'open_pr', ...(resume ? {resume: true} : {})});
       if (ticket === serial) {accept(next); announce(next.pr ? state.release_scope === 'merge_and_deploy' ? '已授权这一版发布，正在检查和部署。' : '测试 PR 已创建，不自动合并。' : '任务已保存，请核对执行阶段。');}
     } catch (e) {if (ticket === serial) {uncertain = true; state = {...state, status: 'outcome_unknown', error_code: e.message};}}
     finally {if (ticket === serial) {busy = false; onBusy(false); render(); schedule(ticket);}}
