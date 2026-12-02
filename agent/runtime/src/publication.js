@@ -1,3 +1,4 @@
+import {confirmRenewal, reviewRenewal} from './publication-renewal.js';
 import {ApiError, canonical, epoch, exactKeys, json, readJSONRequest, requireValue, sha256, uid} from './common.js';
 import {proposalDetail} from './proposal-preparation.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
@@ -156,10 +157,22 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     const {snapshot, detail} = await context(env, owner, id, version, force);
     let config = null, configurationError = null;
     try {config = publicationConfiguration(env);} catch {configurationError = 'publication_configuration_invalid';}
-    const preview = !detail.stale ? await publicProjection(detail, snapshot) : null;
+    let preview = !detail.stale ? await publicProjection(detail, snapshot) : null;
+    let renewal = null;
     let row = await rowFor(env.DB, owner, detail.proposal), state = configurationError || (config ? 'private_review' : 'not_configured');
     if (row) {
-      if (refreshRemote) ({row, state} = await refresh(env, config, row));
+      if (row.input.renewal_digest && !detail.stale) preview = row.input.public;
+      const approval = row.input.release_scope === 'merge_and_deploy' && row.result.phase === 'pr_open' && !row.result.pending_action &&
+        await env.DB.prepare('SELECT revoked_at,expires_at FROM approvals WHERE id=? AND owner_id=?').bind(row.approval_id, owner).first();
+      if (config && approval && approval.revoked_at === null && approval.expires_at <= epoch()) {
+        try {
+          const api = await github.connect(env, config);
+          const review = await reviewRenewal(env.DB, owner, row, detail, snapshot, config, api);
+          preview = review.target;
+          renewal = {digest: review.digest, base: review.next.base_commit, head: review.pr.head, sync_required: !!review.pr.sync_required};
+          state = renewal.sync_required ? 'renewal_sync_required' : 'renewal_required';
+        } catch (error) {state = error instanceof ApiError ? error.code : 'publication_github_unavailable';}
+      } else if (refreshRemote) ({row, state} = await refresh(env, config, row));
       else state = row.result.pr ? 'pending' : row.error_code || 'creating';
     }
     let resumable = false;
@@ -168,7 +181,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       const a = await env.DB.prepare('SELECT expires_at,revoked_at FROM approvals WHERE id=? AND owner_id=?').bind(row.approval_id, owner).first();
       resumable = !!a && a.revoked_at === null && a.expires_at > epoch();
     }
-    return {enabled: !!config, status: state, stale: detail.stale, preview,
+    return {enabled: !!config, status: state, stale: detail.stale && !renewal, preview, renewal,
       binding: binding(detail.proposal), release_scope: detail.proposal.publication.release_scope, resume_available: resumable, merge_available: false,
       ...(row ? {merge_revision: row.result.merge_sha || null, job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
   }
@@ -226,11 +239,38 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
   async function scheduled(env) {
     const c = publicationConfiguration(env); if (!c) return;
     // One bounded job per tick. Legacy open_pr jobs never enter this route.
-    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (created_at>? AND (error_code IS NULL OR error_code='publication_merge_not_ready') AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
-      .bind(epoch() - 3600).first();
+    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (EXISTS (SELECT 1 FROM approvals a WHERE a.id=jobs.approval_id AND a.owner_id=jobs.owner_id AND a.revoked_at IS NULL AND a.expires_at>?) AND (error_code IS NULL OR error_code='publication_merge_not_ready') AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
+      .bind(epoch()).first();
     if (row) await refresh(env, c, parse(row));
   }
   return {read, start, scheduled, async route({request, env, owner, pathname, searchParams}) {
+    const renewalRoute = pathname.match(/^\/api\/proposals\/([a-f0-9-]{36})\/publication\/(renew|sync-branch)$/);
+    if (renewalRoute) {
+      requireValue(request.method === 'POST', 405, 'method_not_allowed');
+      const body = await readJSONRequest(request), id = renewalRoute[1];
+      requireValue(exactKeys(body, ['version','patch_digest','digest','confirmed']) && Number.isSafeInteger(body.version) &&
+        body.version > 0 && body.confirmed === true && /^[0-9a-f]{64}$/.test(body.digest), 400, 'publication_review_required');
+      const config = publicationConfiguration(env);
+      requireValue(config, 409, 'publication_not_configured');
+      const {detail, snapshot} = await context(env, owner, id, body.version, true);
+      requireValue(detail.proposal.patch_digest === body.patch_digest, 409, 'publication_scope_changed');
+      const row = await rowFor(env.DB, owner, detail.proposal);
+      if (!row) {
+        const existing = await env.DB.prepare("SELECT input_json FROM jobs WHERE owner_id=? AND kind='publish' AND json_extract(input_json,'$.proposal_id')=? AND json_extract(input_json,'$.renewal_digest')=?").bind(owner, id, body.digest).first();
+        requireValue(existing, 409, 'publication_task_changed');
+        return json({version: JSON.parse(existing.input_json).version});
+      }
+      const api = await github.connect(env, config);
+      const review = await reviewRenewal(env.DB, owner, row, detail, snapshot, config, api);
+      requireValue(body.digest === review.digest, 409, 'publication_scope_changed');
+      if (renewalRoute[2] === 'sync-branch') {
+        requireValue(review.pr.sync_required, 409, 'publication_task_changed');
+        await api.synchronizePR(review.pr, review.next.base_commit);
+        return json({requested: true});
+      }
+      requireValue(!review.pr.sync_required, 409, 'publication_branch_sync_required');
+      return json({version: await confirmRenewal(env.DB, owner, row, detail, review, await jobKey(owner, review.next))});
+    }
     const scopeRoute = pathname.match(/^\/api\/proposals\/([a-f0-9-]{36})\/release-scope$/);
     if (scopeRoute) {
       requireValue(request.method === 'POST', 405, 'method_not_allowed');

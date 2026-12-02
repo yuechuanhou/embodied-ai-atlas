@@ -57,8 +57,8 @@ test('exact GitHub Actions run and all three successful jobs are required; skipp
   p.checks = 'success'; assert.equal((await h.read()).data.status, 'passed');
   p.job = {conclusion: 'skipped'}; assert.equal((await h.read()).data.status, 'failed');
   p.job = {head_sha: '0'.repeat(40)}; assert.equal((await h.read()).data.status, 'failed'); p.job = {};
-  p.run = {path: '.github/workflows/untrusted.yml'}; assert.equal((await h.read()).data.status, 'pending'); p.run = {};
-  p.run = {pull_requests: [{number: 99}]}; assert.equal((await h.read()).data.status, 'pending'); p.run = {};
+  p.run = {path: '.github/workflows/untrusted.yml'}; assert.equal((await h.read()).data.status, 'awaiting_ci'); p.run = {};
+  p.run = {pull_requests: [{number: 99}]}; assert.equal((await h.read()).data.status, 'awaiting_ci'); p.run = {};
   p.checks = 'failed'; assert.equal((await h.read()).data.status, 'failed');
   p.checks = 'success'; h.world.main = 'e'.repeat(40); assert.equal((await h.read()).data.status, 'base_changed');
   assert.equal(p.writes.length, 3); assert.equal(h.world.modelCalls.length, 1);

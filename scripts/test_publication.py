@@ -61,6 +61,24 @@ class PublicPublicationTests(unittest.TestCase):
         self.assertEqual(result['articles'], len(manifest['pages']))
         self.assertGreaterEqual(result['topics'], len(topics['topics']))
 
+    def test_sync_keeps_original_receipt_and_validates_the_current_tree(self):
+        head = self.commit()
+        self.git('commit', '--allow-empty', '-qm', 'Website maintenance')
+        updated = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', '--detach', head)
+        self.git('merge', '--no-ff', '-qm', 'Sync latest main', updated)
+        synced = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', '--detach', updated)
+        self.assertGreater(validate_publication(root=self.root, base=updated, head=synced)['articles'], 0)
+        self.git('checkout', '-q', '--detach', synced)
+        with (self.root / self.path).open('a') as stream:
+            stream.write('Unreviewed material')
+        self.git('commit', '-qam', 'tampered', '--amend')
+        tampered = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', '--detach', updated)
+        with self.assertRaises(ValueError):
+            validate_publication(root=self.root, base=updated, head=tampered)
+
     def test_extra_private_fields_or_wrong_contract_are_rejected(self):
         for change in ({'candidate_id': 'private-id'}, {'contract_digest': '0' * 64}, {'after_sha256': '0' * 64}, {'operation': 'delete_article'}):
             with self.subTest(change=change):
