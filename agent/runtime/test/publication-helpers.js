@@ -21,7 +21,7 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
     }).persist();
     mock.get('https://api.github.com').intercept({method: 'GET', path: prefix}).reply(() => value({full_name: config.repository, private: false, id: Number(config.repository_id), owner: {id: Number(config.owner_id)}, default_branch: 'main', ...world.publication.repository})).persist();
     const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
-      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: world.main, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
+      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: mergeBase, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
     world.githubRead = options => {
       const path = options.path.slice(prefix.length); reads.push({path});
       if (path.startsWith('/git/ref/heads/')) return branch ? value({object: {sha: file ? currentHead : base}}) : {statusCode: 404, data: '{}'};

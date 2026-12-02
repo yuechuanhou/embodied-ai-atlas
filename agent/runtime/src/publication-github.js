@@ -111,7 +111,9 @@ export function createPublicationGitHub(fetchImpl = fetch) {
           const head = await branch(previous.branch);
           const pr = await api('/pulls/' + saved.number);
           const view = verifyPR(pr, previous, head);
-          requireValue(view.state === 'open' && !view.merged && !pr.draft && pr.base.sha === target.base_commit,
+          // An open PR can retain its earlier base SHA until its branch is synchronized.
+          // The live main ref above and exact content checks below bind the renewal.
+          requireValue(view.state === 'open' && !view.merged && !pr.draft,
             409, 'publication_pr_mismatch');
           if (target.base_commit !== originalBase) {
             const comparison = await api('/compare/' + originalBase + '...' + target.base_commit);
