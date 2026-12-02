@@ -65,3 +65,21 @@ UMI（Universal Manipulation Interface）典型地通过带视觉传感器的手
 但不要把没有质量标记的失败动作直接等同于专家示范，否则可能教模型模仿错误动作。
 
 进一步看：[横向对比](?page=data-comparison) / [数据到训练的处理链](?page=data-pipeline) / [IL、RL 与世界模型](?page=learning-paradigms)。
+
+## 补充：遥操的控制闭环与数据采集的双重角色
+
+遥操（teleoperation）本质上是**人在回路的实时闭环控制**。上文所说的“遥操数据”，正是这个闭环运行时顺带产生的记录。
+
+**控制链**：
+
+1. 人的操作意图；
+2. 输入接口（leader-follower 机械臂、手柄、VR、动捕设备）；
+3. 映射：在关节空间直接映射，或把末端位姿经逆运动学（IK）重定向到机器人；
+4. 机器人低层控制器执行动作；
+5. 相机、关节状态（及力觉，如有）作为反馈回传给操作员，形成闭环。
+
+回路延迟决定了遥操的可操作性：延迟越大，操作员越难完成精细、接触丰富的任务。
+
+**数据角色**：遥操的同时，可以记录 camera frames、joint states、end-effector pose、gripper command 和 timestamps，由此得到原生的 `(observation, action)` 配对，用于 Behavior Cloning / Imitation Learning。这里的动作标签是**目标机器人真实执行的控制量**，这是遥操数据区别于人类视频的关键。
+
+**局限**：硬件与人力成本高；不同操作员能力差异大；轨迹偏向成功案例，覆盖有限。UMI 等带动作测量的人类示范是成本更低的折中方案，但需要重定向到目标机器人。
