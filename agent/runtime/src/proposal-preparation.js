@@ -4,6 +4,7 @@ import {candidateDetail, candidateFor} from './candidate-review.js';
 import {proposalInput, narratives} from './proposal-context.js';
 export {narratives} from './proposal-context.js';
 import {callMeteredModel, modelConfiguration} from './model.js';
+import {hasWorkflowContent, knowledgeOnlyAddition} from './article-body.js';
 
 const rules = ['ARCHITECTURE.md', 'AGENT_ARCHITECTURE.md', 'CONTENT_WORKFLOW.md', 'CONTENT_STYLE_GUIDE.md', 'CONTENT_CHANGE_POLICY.md'];
 const resultSchema = {type: 'object', additionalProperties: false, required: ['decision', 'narrative', 'addition_markdown', 'reason', 'editorial_notes'], properties: {
@@ -28,6 +29,7 @@ async function verifiedContext(snapshot) {
 
 export function checkAddition(markdown) {
   requireValue(text(markdown, 12000), 502, 'invalid_proposal_output');
+  requireValue(!hasWorkflowContent(markdown), 502, 'proposal_workflow_content');
   const tokens = marked.lexer(markdown);
   marked.walkTokens(tokens, token => {
     requireValue(token.type !== 'html' && !(token.type === 'heading' && token.depth === 1), 502, 'unsafe_proposal_content');
@@ -136,6 +138,7 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
       .bind(requestId, requestId, epoch(), candidate.id, owner, candidate.version, snapshot.revision, snapshot.contract_digest, snapshot.revision, snapshot.revision, candidate.session_id, owner)];
     let result = {kind: 'proposal_preparation', candidate_id: candidate.id, reuse_key: reuseKey, candidate_version: candidate.version, snapshot_revision: snapshot.revision, contract_digest: snapshot.contract_digest, model_name: env.MODEL_NAME, model_provider: config.provider, model_usage: response.usage, decision: value.decision, reason: value.reason, editorial_notes: value.editorial_notes};
     if (value.decision === 'extend') {
+      value.addition_markdown = knowledgeOnlyAddition(value.addition_markdown);
       checkAddition(value.addition_markdown);
       requireValue(!value.addition_markdown.includes(candidate.id) && !value.addition_markdown.includes(candidate.session_id) &&
         !article.text.normalize('NFKC').includes(value.addition_markdown.trim().normalize('NFKC')), 502, 'proposal_duplicate_or_private_content');

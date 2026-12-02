@@ -11,6 +11,8 @@ CONTRACT_FILES = (
     'agent/contracts/knowledge-change.schema.json', 'agent/proposals.py',
     'agent/revisions.py', 'agent/change_validation.py', 'agent/publication_gate.py',
     'agent/runtime/src/proposal-context.js',
+    'agent/contracts/article-body-policy.json', 'agent/article_body.py',
+    'agent/runtime/src/article-body.js',
     'scripts/validate_content.py', 'scripts/legacy_articles.json',
     'content/manifest.json', 'content/architecture.json', 'content/topics.json', 'content/anchors.json',
 )

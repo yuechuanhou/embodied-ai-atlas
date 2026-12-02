@@ -21,6 +21,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     request_outcome_unknown: '上次生成结果不明，请先核对已保存版本；重新生成会再次调用模型。',
     model_output_truncated: '模型输出达到上限，本次未保存提案。', model_output_incomplete: '模型没有完整返回，本次未保存提案。',
     unsafe_proposal_content: '生成内容包含此通道不支持的 HTML 或链接，本次未保存提案。',
+    proposal_workflow_content: '正文仍包含私人整理或发布流程说明，本次未保存提案；请核对材料后重新整理。',
     authentication_required: '登录已失效，请重新登录工作台。'};
   function controls() {
     get('proposal-close').disabled = working; get('proposal-version').disabled = working;
