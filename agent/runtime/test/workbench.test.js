@@ -143,7 +143,7 @@ test('automatic private architecture advice restores after refresh, stays safe t
   assert.equal(h.world.modelCalls.length, 1); assert.deepEqual(ui.errors, []); assert.deepEqual(restored.errors, []);
 });
 
-test('one explicit review-and-prepare action saves the candidate then prepares a proposal without losing the learning draft or bypassing evidence', async t => {
+test('one source-free prepare action saves selected material without losing the learning draft or publishing it', async t => {
   const h = await harness(enabled); t.after(h.dispose); await h.sync(); const id = await h.session();
   const article = h.world.snapshot.articles.find(a => a.id === 'sensors-and-estimation');
   h.world.modelResponse = {answer: 'Synthetic learning answer.', cited_source_ids: [], candidate: {candidate_id: null, title: 'Synthetic combined flow',
@@ -152,11 +152,9 @@ test('one explicit review-and-prepare action saves the candidate then prepares a
   await h.request('/api/sessions/' + id + '/messages', {method: 'POST', body: {request_id: randomUUID(), message: 'Learn the synthetic observation', reading_context: {}}});
   const ui = await open(t, h), d = ui.d; d.getElementById('question').value = 'Keep this next learning question';
   d.querySelector('[data-proposal-candidate]').click(); await until(() => !d.getElementById('candidate-prepare').disabled);
-  d.getElementById('candidate-prepare').click(); await until(() => d.getElementById('candidate-error').textContent.length > 0);
-  assert.equal(h.world.modelCalls.length, 1); assert.equal(d.getElementById('candidate-dialog').open, true);
-  d.getElementById('candidate-evidence-kind').value = 'experience'; d.getElementById('candidate-evidence-kind').dispatchEvent(new ui.dom.window.Event('change'));
-  d.getElementById('candidate-reference').value = 'Synthetic limited lab observation'; d.getElementById('candidate-supports').value = 'Supports this synthetic observation only.';
-  d.getElementById('candidate-confirm').checked = true;
+  assert.equal(d.getElementById('candidate-confirm'), null);
+  assert.equal(d.getElementById('candidate-evidence-kind'), null);
+  assert.equal(d.getElementById('candidate-references').required, false);
   h.world.modelResponse = {decision: 'extend', narrative: 'concept', addition_markdown: '## Synthetic combined addition\n\nA limited observation.',
     reason: 'Adds a bounded synthetic case.', editorial_notes: 'Review wording and public scope.'};
   d.getElementById('candidate-prepare').click(); d.getElementById('candidate-prepare').click();
@@ -246,7 +244,7 @@ test('private candidate editor saves structured placement, renders safe preview 
   d.getElementById('candidate-body').dispatchEvent(new ui.dom.window.Event('input', {bubbles: true}));
   assert(d.querySelector('#candidate-preview strong')); assert.equal(d.querySelector('#candidate-preview script'), null);
   d.getElementById('candidate-domain').value = 'foundations'; d.getElementById('candidate-domain').dispatchEvent(new ui.dom.window.Event('change'));
-  d.getElementById('candidate-state').value = 'drafting'; ui.save();
+  ui.save();
   await until(() => !d.getElementById('candidate-dialog').open);
   assert.equal(d.querySelector('.candidate h3').textContent, 'Owner <draft>'); assert.match(d.querySelector('.candidate-state').textContent, /整理中.*v2/);
   assert.match(d.querySelector('.candidate-actions a').href, /export\?version=2$/);
@@ -256,43 +254,36 @@ test('private candidate editor saves structured placement, renders safe preview 
   assert.match(restored.d.querySelector('.candidate').textContent, /后续模型草稿不会自动覆盖/); assert.deepEqual(ui.errors, []);
 });
 
-test('private saving preserves unread source notes while ready status still requires explicit source attestation', async t => {
+test('private saving uses an optional link field without source-confirmation or manual status controls', async t => {
   const ui = await reviewFixture(t), d = ui.d;
-  d.getElementById('candidate-state').value = 'ready'; d.getElementById('candidate-title').value = 'Keep this draft'; ui.save();
+  assert.equal(d.getElementById('candidate-state'), null);
+  assert.equal(d.getElementById('candidate-confirm'), null);
+  assert.equal(d.getElementById('candidate-supports'), null);
+  assert.equal(d.getElementById('candidate-evidence-kind'), null);
+  d.getElementById('candidate-title').value = 'Keep this note';
+  d.getElementById('candidate-references').value = 'https://reference.example.test/manual'; ui.save();
   await until(() => !d.getElementById('candidate-dialog').open);
   assert.match(d.querySelector('.candidate-state').textContent, /整理中/);
+  const restored = await open(t, ui.h); restored.d.querySelector('.candidate-actions button').click();
+  await until(() => !restored.d.getElementById('candidate-save').disabled);
+  assert.equal(restored.d.getElementById('candidate-references').value, 'https://reference.example.test/manual');
+  assert.equal(restored.d.getElementById('candidate-reference-details').open, false);
   assert.equal(ui.h.world.modelCalls.length, 0);
-  d.querySelector('button[data-candidate-id]').click(); await until(() => !d.getElementById('candidate-save').disabled);
-  assert.equal(d.getElementById('candidate-title').value, 'Keep this draft');
-  assert.equal(d.getElementById('candidate-confirm').checked, false);
-  d.getElementById('candidate-state').value = 'ready';
-  d.getElementById('candidate-domain').value = 'foundations';
-  d.getElementById('candidate-evidence-kind').value = 'experience'; d.getElementById('candidate-evidence-kind').dispatchEvent(new ui.dom.window.Event('change'));
-  d.getElementById('candidate-reference').value = 'Synthetic lab observation, limited conditions';
-  d.getElementById('candidate-supports').value = 'Supports only this synthetic draft, not a general technical conclusion.';
-  d.getElementById('candidate-confirm').checked = true; ui.save();
-  await until(() => !d.getElementById('candidate-dialog').open);
-  assert.match(d.querySelector('.candidate-state').textContent, /已整理.*待正式提案.*本人已核对/);
-  assert.equal(ui.h.world.modelCalls.length, 0);
+  assert.equal((await ui.h.db.prepare("SELECT COUNT(*) n FROM source_records WHERE kind IN ('official','paper','experience')").first()).n, 0);
 });
 
-test('code-only updates keep source review folded and checked, while substantive edits clear confirmation', async t => {
-  const h = await publicationFixture(t);
+test('code-only updates and edited notes do not introduce a source-confirmation task', async t => {
+  const h = await publicationFixture(t, {}, {simple: true});
   h.world.main = 'b'.repeat(40); h.world.snapshot.revision = h.world.main; await h.sync();
   const ui = await open(t, h), d = ui.d;
-  const provenance = [...d.querySelectorAll('.candidate-warning')].find(el => el.textContent.startsWith('原始快照'));
-  assert.match(provenance.textContent, /相关依据核对有效/);
-  assert(!provenance.textContent.includes('入库前需核对'));
+  assert(!d.querySelector('.candidate-state').textContent.includes('核对来源'));
   d.querySelector('button[data-candidate-id]').click();
   await until(() => !d.getElementById('candidate-save').disabled);
-  assert.equal(d.getElementById('candidate-confirm').checked, true);
-  assert.equal(d.getElementById('candidate-source-details').open, false);
-  assert.match(d.getElementById('candidate-source-summary').textContent, /直接复用/);
-  assert.match(d.getElementById('candidate-version').textContent, /来源核对仍有效/);
-  assert(!d.getElementById('candidate-version').textContent.includes('原始依据已变化'));
-  d.getElementById('candidate-supports').value = 'A changed scope requires actual review.';
-  d.getElementById('candidate-supports').dispatchEvent(new ui.dom.window.Event('input', {bubbles: true}));
-  assert.equal(d.getElementById('candidate-confirm').checked, false);
+  assert.equal(d.getElementById('candidate-confirm'), null);
+  assert.equal(d.getElementById('candidate-source-details'), null);
+  d.getElementById('candidate-body').value = 'A revised learning explanation.';
+  d.getElementById('candidate-body').dispatchEvent(new ui.dom.window.Event('input', {bubbles: true}));
+  assert(!d.getElementById('candidate-version').textContent.includes('来源'));
   d.getElementById('candidate-cancel').click();
   assert.equal((await h.request('/api/candidates/' + h.candidate)).data.candidate.version, 2);
   assert.equal(h.world.modelCalls.length, 1); assert.deepEqual(ui.errors, []);

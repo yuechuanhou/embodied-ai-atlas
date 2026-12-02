@@ -7,6 +7,7 @@ approval object, owner configuration or current revisions from a model/client.
 import json
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator
 from agent.revisions import CONTRACT_FILES, canonical_bytes, digest, contract_digest
@@ -36,6 +37,19 @@ def validate_proposal(proposal):
     sources = [s["source_id"] for s in proposal["evidence"]]
     if len(paths) != len(set(paths)) or len(sources) != len(set(sources)):
         raise ValueError("Duplicate file path or evidence source")
+    selection = proposal.get('material_selection')
+    if selection:
+        review = json.loads(proposal['publication']['review_note'])
+        if (type(selection['candidate_version']) is not int or type(selection['selected_at']) is not int or
+                selection['candidate_id'] not in proposal['candidate_ids'] or
+                selection['candidate_id'] != review.get('candidate_id') or
+                selection['candidate_version'] != review.get('candidate_version') or
+                review.get('source_verification') != 'not_requested'):
+            raise ValueError('Material selection does not bind the candidate or falsely claims verification')
+        for reference in selection['references']:
+            parsed = urlsplit(reference)
+            if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password:
+                raise ValueError('Invalid optional material reference')
     for source in proposal["evidence"]:
         datetime.strptime(source["checked_at"], "%Y-%m-%dT%H:%M:%SZ")
         if source["kind"] == "inference" or source["verification"] == "unverified":

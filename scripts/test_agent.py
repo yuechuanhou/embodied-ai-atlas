@@ -51,6 +51,47 @@ def approval_fixture(proposal):
 
 
 class ProposalContracts(unittest.TestCase):
+    def selected_proposal(self):
+        proposal = proposal_fixture()
+        proposal['evidence'] = []
+        proposal['material_selection'] = {'kind': 'owner_selected', 'candidate_id': 'fixture-candidate',
+            'candidate_version': 2, 'content_digest': 'c' * 64, 'selected_at': NOW, 'references': []}
+        proposal['publication']['review_note'] = json.dumps({'candidate_id': 'fixture-candidate', 'candidate_version': 2,
+            'source_verification': 'not_requested'})
+        proposal['patch_digest'] = proposal_digest(proposal)
+        return proposal
+
+    def test_owner_selected_material_is_not_verified_evidence_or_a_publication_approval(self):
+        proposal = self.selected_proposal()
+        validate_proposal(proposal)
+        self.assertEqual(proposal['evidence'], [])
+        with self.assertRaisesRegex(ValueError, 'bind'):
+            self.check(proposal=proposal)
+
+    def test_material_selection_requires_exact_identity_and_cannot_fake_verification(self):
+        for kind in ('missing', 'candidate', 'version', 'verified', 'credential', 'mixed', 'float'):
+            with self.subTest(kind=kind):
+                proposal = self.selected_proposal()
+                if kind == 'missing':
+                    del proposal['material_selection']
+                elif kind == 'candidate':
+                    proposal['material_selection']['candidate_id'] = 'other-candidate'
+                elif kind == 'version':
+                    proposal['material_selection']['candidate_version'] = 3
+                elif kind == 'verified':
+                    review = json.loads(proposal['publication']['review_note'])
+                    review['source_verification'] = 'verified'
+                    proposal['publication']['review_note'] = json.dumps(review)
+                elif kind == 'credential':
+                    proposal['material_selection']['references'] = ['https://user:secret@example.test']
+                elif kind == 'mixed':
+                    proposal['evidence'] = proposal_fixture()['evidence']
+                elif kind == 'float':
+                    proposal['material_selection']['candidate_version'] = 2.0
+                proposal['patch_digest'] = proposal_digest(proposal)
+                with self.assertRaises((ValueError, ValidationError)):
+                    validate_proposal(proposal)
+
     def setUp(self):
         self.proposal = proposal_fixture()
         self.approval = approval_fixture(self.proposal)

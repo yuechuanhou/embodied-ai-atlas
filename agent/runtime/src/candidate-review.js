@@ -2,8 +2,9 @@ import {canonical, epoch, exactKeys, hex40, requireValue, sha256, text, uid} fro
 import {candidateViews} from './session-view.js';
 import {reviewBasis} from './review-basis.js';
 import {architectureDiscussion, organizationView} from './candidate-organization.js';
+import {knowledgeOnlyNote} from './article-body.js';
 
-export const candidateStatuses = {captured: '已记录', researching: '待查证', drafting: '整理中', ready: '已整理 · 待正式提案', dismissed: '暂不采用'};
+export const candidateStatuses = {captured: '学习笔记', researching: '学习笔记', drafting: '整理中', ready: '已选择整理', dismissed: '暂不采用'};
 const fields = ['version', 'snapshot_revision', 'title', 'draft_markdown', 'primary_domain', 'article_id', 'status', 'evidence'];
 
 export async function candidateFor(db, id, owner) {
@@ -18,17 +19,22 @@ export async function candidateDetail(db, candidate, snapshot) {
   const references = [...new Set([...messages.map(m => m.body), candidate.draft_markdown].join('\n').match(/https:\/\/[^\s<>\[\]()]+/gu) || [])].filter(value => {
     try {const url = new URL(value); return !url.username && !url.password && value.length <= 2000;} catch {return false;}
   }).slice(0, 5);
-  return {suggested_references: references, candidate: (await candidateViews(db, [candidate], snapshot))[0], evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
+  return {suggested_references: references, references: placement.references || (source?.reference.startsWith('https://') ? [source.reference] : []), candidate: (await candidateViews(db, [candidate], snapshot))[0], evidence: source ? {...source, metadata: JSON.parse(source.metadata_json)} : null,
     snapshot_revision: snapshot?.revision || null,
     domains: (snapshot?.domains || []).filter(d => !d.auxiliary).map(d => ({id: d.id, title: d.name || d.title || d.id})),
     articles: (snapshot?.articles || []).map(a => ({id: a.id, title: a.title, primary_domain: a.primary_domain}))};
 }
 function validate(body, snapshot) {
-  requireValue(exactKeys(body, [...fields, 'architecture_reviewed', 'source_draft']) && fields.every(f => Object.hasOwn(body, f)) &&
+  requireValue(exactKeys(body, [...fields, 'architecture_reviewed', 'source_draft', 'inclusion_confirmed', 'references']) && fields.every(f => Object.hasOwn(body, f)) &&
+    (body.inclusion_confirmed === undefined || typeof body.inclusion_confirmed === 'boolean') &&
     (body.architecture_reviewed === undefined || typeof body.architecture_reviewed === 'boolean') && Number.isSafeInteger(body.version) && body.version > 0 &&
     hex40(body.snapshot_revision) && text(body.title, 160) && !/[\u0000-\u001f\u007f]/u.test(body.title) && text(body.draft_markdown, 12000) &&
     Object.hasOwn(candidateStatuses, body.status), 400, 'invalid_candidate_review');
   requireValue(snapshot && body.snapshot_revision === snapshot.revision, 409, 'candidate_snapshot_changed');
+  if (body.references !== undefined) requireValue(Array.isArray(body.references) && body.references.length <= 10 && body.references.every(value => {
+    if (!text(value, 2000)) return false;
+    try {const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password && !/[\s<>]/u.test(value);} catch {return false;}
+  }), 400, 'invalid_candidate_references');
   if (body.source_draft !== undefined && body.source_draft !== null) requireValue(exactKeys(body.source_draft, ['kind','reference','supports']) &&
     ['', 'official','paper','experience'].includes(body.source_draft.kind) && typeof body.source_draft.reference === 'string' && body.source_draft.reference.length <= 2000 &&
     typeof body.source_draft.supports === 'string' && body.source_draft.supports.length <= 3000, 400, 'invalid_candidate_review');
@@ -46,7 +52,7 @@ function validate(body, snapshot) {
       requireValue(url?.protocol === 'https:' && !url.username && !url.password && !/[\s<>]/u.test(e.reference), 400, 'invalid_evidence_reference');
     }
   }
-  if (body.status === 'ready') requireValue(body.primary_domain && body.evidence, 400, 'candidate_evidence_required');
+  if (body.status === 'ready') requireValue(body.primary_domain && (body.inclusion_confirmed === true || body.evidence), 400, 'candidate_content_required');
 }
 export async function saveCandidate({db, owner, candidate, body, snapshot, sync}) {
   validate(body, snapshot);
@@ -62,11 +68,16 @@ export async function saveCandidate({db, owner, candidate, body, snapshot, sync}
     body.evidence.supports.trim() === prior.evidence.metadata.supports && prior.candidate.placement_view.review_is_current;
   if (body.title.trim() === candidate.title && body.draft_markdown === candidate.draft_markdown && body.status === candidate.status &&
       body.article_id === previous.article_id && body.primary_domain === previous.primary_domain && sameEvidence && !body.architecture_reviewed &&
-      (!body.source_draft || canonical(body.source_draft) === canonical(previous.source_draft)))
+      (!body.source_draft || canonical(body.source_draft) === canonical(previous.source_draft)) &&
+      (body.references === undefined || canonical(body.references) === canonical(previous.references || [])) &&
+      (!body.inclusion_confirmed || prior.candidate.placement_view.selection_is_current))
     return {...prior, unchanged: true};
   const now = epoch(), placement = {...JSON.parse(candidate.placement_json), article_id: body.article_id,
     primary_domain: body.primary_domain, owner_edited: true, unverified: !body.evidence};
   delete placement.review;
+  delete placement.selection;
+  if (body.inclusion_confirmed !== undefined || body.references !== undefined) placement.material_mode = 'owner_selected';
+  if (body.references !== undefined) placement.references = body.references;
   if (body.source_draft) placement.source_draft = body.source_draft;
   if (body.evidence) delete placement.source_draft;
   delete placement.organization_resolution;
@@ -74,6 +85,11 @@ export async function saveCandidate({db, owner, candidate, body, snapshot, sync}
     primary_domain: body.primary_domain, article_id: body.article_id};
   if (body.status === 'ready') requireValue(!organizationView(placement, snapshot, body.version + 1).blocks_proposal, 409, 'candidate_architecture_review_required');
   const statements = [], evidence = body.evidence, sourceId = evidence ? uid() : null;
+  if (body.inclusion_confirmed && body.status === 'ready') {
+    placement.selection = {candidate_version: body.version + 1, selected_at: now, snapshot_revision: snapshot.revision,
+      basis: reviewBasis(placement, snapshot), draft_digest: await sha256(canonical({title: body.title.trim(), markdown: body.draft_markdown,
+        article_id: body.article_id, primary_domain: body.primary_domain, snapshot_revision: snapshot.revision}))};
+  }
   if (evidence) {
     const digest = await sha256(canonical({title: body.title.trim(), markdown: body.draft_markdown,
       article_id: body.article_id, primary_domain: body.primary_domain, snapshot_revision: snapshot.revision}));
@@ -96,15 +112,16 @@ export async function saveCandidate({db, owner, candidate, body, snapshot, sync}
 }
 export async function exportCandidate(db, candidate, snapshot, version) {
   requireValue(Number.isSafeInteger(version) && version === candidate.version, 409, 'candidate_version_changed');
-  const {candidate: view, evidence} = await candidateDetail(db, candidate, snapshot), placement = view.placement_view;
+  const {candidate: view, evidence, references} = await candidateDetail(db, candidate, snapshot), placement = view.placement_view;
   const checked = placement.review_is_current;
   const lines = ['# ' + candidate.title, '', '> 私人知识整理稿 · 尚未入库或发布', '',
     '- 状态：' + candidateStatuses[candidate.status], '- Primary Domain：' + (placement.domain?.title || '待归类'),
     '- 目标文章：' + (placement.article ? '[' + placement.article.title + '](' + placement.article.url + ')' : '待正式提案决定'),
     '- 候选版本：v' + candidate.version, '- 原始知识快照：' + (candidate.source_revision || '未知'),
-    '- 本人核对：' + (checked ? '本版草稿、来源范围及相关入库依据的核对仍有效；不代表 Agent 已检索外部来源' : '尚未核对或相关入库依据需要重新核对'), '',
-    '## 整理正文', '', candidate.draft_markdown, '', '## 私人核对记录', '',
-    ...(evidence ? ['- 类型：' + evidence.kind, '- 参考：' + evidence.reference, '- 支持结论与适用条件：' + evidence.metadata.supports] : ['尚无本人确认的来源或工程经验。']), '',
+    '- 内容选择：' + (placement.selection_is_current ? '已选择本版内容，尚未授权公开' : checked ? '保留历史整理记录' : '尚未整理成稿'), '',
+    '## 整理正文', '', knowledgeOnlyNote(candidate.draft_markdown), '', '## 参考资料（选填）', '',
+    ...references.map(reference => '- ' + reference),
+    ...(evidence ? ['- 历史参考：' + evidence.reference] : []), '',
     ...(placement.organization.advice || placement.organization.status !== 'fits' ? [architectureDiscussion(candidate, placement.organization), ''] : []),
     '正式提案仍需检查 Topic、关系、完整文件差异及公开范围。此导出不会修改 GitHub。', ''];
   return new Response(lines.join('\n'), {headers: {'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'private, no-store',

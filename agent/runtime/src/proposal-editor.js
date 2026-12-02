@@ -8,7 +8,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
   let candidate = null, metadata = null, trigger = null, pending = null, working = false;
   const publicationPanel = createPublicationPanel({api, announce, onScopeChanged: version => show(version), onBusy: value => {working = value; controls();}});
   const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
-  const errors = {proposal_evidence_required: '请先审阅候选、核对来源，并保存为「已整理」。',
+  const errors = {proposal_evidence_required: '请重新打开笔记，点击整理成稿。', proposal_content_required: '笔记内容或归类已变化，请重新打开并整理成稿。',
     proposal_placement_review_required: '归属尚未明确或需要架构讨论；候选已私有保存，不会强行入库。',
     proposal_existing_article_required: '本轮先支持已有文章的增补。请在候选审阅中选择目标文章；新文章与 Topic 注册后续接入。',
     proposal_rules_unavailable: '当前快照尚未包含完整入库规范，请同步最新网站内容。',
@@ -47,9 +47,9 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     if (usage) content.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
     content.append(node('h3', proposal.summary), node('p', '文体：' + review.narrative_title),
       node('p', review.reason), node('p', '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
-    const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '来源、待查证项与编辑说明'), node('p', review.editorial_notes));
+    const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '整理说明与参考资料（选看）'), node('p', review.editorial_notes));
     for (const evidence of proposal.evidence) notes.append(node('p', evidence.kind + ' · 本人核对记录：' + evidence.reference), node('p', '支持范围：' + evidence.supports.join('；')));
-    notes.append(node('p', '来源记录留在私有提案中。本人核对不代表 Orbit 已检索外部资料；新整理的正文仍需核对。', 'muted')); content.append(notes);
+    for (const reference of proposal.material_selection?.references || []) notes.append(node('p', reference)); content.append(notes);
     for (const file of files) {
       content.append(node('h3', '拟新增正文'));
       const addition = node('section', '', 'message-content proposal-addition'); addition.append(renderMarkdown(file.addition, document)); content.append(addition);
@@ -60,7 +60,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
       const after = node('details'); after.append(node('summary', '完整修改后文件'));
       after.append(node('pre', file.after_utf8, 'proposal-diff')); content.append(after);
     }
-    content.append(node('p', '本版保留原文并补充章节；没有分配新 Topic 或修改关系。技术依据、行文和公开范围需要本人核对。', 'proposal-limits'));
+    content.append(node('p', '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
     if (detail.validation?.enabled) await validationPanel.show(detail);
     else await publicationPanel.show(detail, content);
     get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-generate').classList.remove('send');
@@ -75,7 +75,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
       metadata = await api('/api/candidates/' + candidate.id + '/proposals');
       if (metadata.latest) metadata.latest_is_current = await show(metadata.latest);
       if (metadata.saved_result && (!metadata.latest || !metadata.saved_result.proposal_version)) await handleResult({...metadata.saved_result, reused: true});
-      else if (!metadata.latest) get('proposal-status').textContent = '准备整理 · 保留原笔记，只增补有依据的内容';
+      else if (!metadata.latest) get('proposal-status').textContent = '准备整理 · 保留原笔记，整理你选择的内容';
     } catch (e) {error(e);}
     finally {working = false; controls(); get('proposal-close').focus();}
     if (prepare && metadata && !metadata.latest_is_current && !metadata.saved_result) await generate();
@@ -91,7 +91,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     working = true; controls(); get('proposal-error').textContent = '';
     try {await handleResult(await api('/api/candidates/' + candidate.id + '/proposals', 'POST', pending));}
     catch (e) {
-      if (['proposal_evidence_required', 'proposal_placement_review_required', 'proposal_existing_article_required', 'proposal_rules_unavailable', 'proposal_contract_changed',
+      if (['proposal_evidence_required', 'proposal_content_required', 'proposal_placement_review_required', 'proposal_existing_article_required', 'proposal_rules_unavailable', 'proposal_contract_changed',
         'proposal_sync_required', 'candidate_version_changed', 'proposal_model_required', 'proposal_context_too_large'].includes(e.message)) pending = null;
       error(e);
     } finally {working = false; controls();}

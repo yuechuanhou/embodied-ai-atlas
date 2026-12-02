@@ -2,6 +2,7 @@ import {record, requireValue} from './common.js';
 import {SITE} from './knowledge.js';
 import {organizationView} from './candidate-organization.js';
 import {reviewIsCurrent, reviewSnapshots} from './review-basis.js';
+import {selectionIsCurrent} from './candidate-selection.js';
 
 // Presentation metadata belongs to the session, never to the model's context.
 export function sessionTitle(session, firstQuestion = '') {
@@ -56,6 +57,7 @@ export function candidateView(candidate, snapshot, historicalSnapshot = null, ar
     source_is_current: !!snapshot && candidate.source_revision === snapshot.revision,
     owner_edited: placement.owner_edited === true,
     review_is_current: reviewIsCurrent(candidate, snapshot, historicalSnapshot),
+    selection_is_current: selectionIsCurrent(candidate, snapshot),
   }};
 }
 

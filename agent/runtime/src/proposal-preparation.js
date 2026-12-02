@@ -4,7 +4,8 @@ import {candidateDetail, candidateFor} from './candidate-review.js';
 import {proposalInput, narratives} from './proposal-context.js';
 export {narratives} from './proposal-context.js';
 import {callMeteredModel, modelConfiguration} from './model.js';
-import {hasWorkflowContent, knowledgeOnlyAddition} from './article-body.js';
+import {hasWorkflowContent, knowledgeOnlyNote} from './article-body.js';
+import {selectedMaterial} from './candidate-selection.js';
 
 const rules = ['ARCHITECTURE.md', 'AGENT_ARCHITECTURE.md', 'CONTENT_WORKFLOW.md', 'CONTENT_STYLE_GUIDE.md', 'CONTENT_CHANGE_POLICY.md'];
 const resultSchema = {type: 'object', additionalProperties: false, required: ['decision', 'narrative', 'addition_markdown', 'reason', 'editorial_notes'], properties: {
@@ -61,7 +62,7 @@ export async function proposalDetail(db, owner, id, version, snapshot, sync) {
     !candidate || candidate.version !== review.candidate_version || candidate.status !== 'ready';
   return {proposal, review, files, stale, status: 'private_draft', publishable: false,
     checks: {exact_append: 'passed', envelope: 'prepared_v1', repository_build: 'not_run', semantic_validation: 'not_run',
-      technical_review: 'pending', editorial_review: 'pending', public_scope_review: 'pending'},
+      technical_review: proposal.material_selection ? 'not_requested' : 'pending', editorial_review: 'pending', public_scope_review: 'pending'},
     versions: (await db.prepare('SELECT proposal_version,created_at FROM proposal_versions WHERE proposal_id=? AND owner_id=? ORDER BY proposal_version DESC LIMIT 20').bind(id, owner).all()).results};
 }
 
@@ -84,18 +85,22 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
   const files = await verifiedContext(snapshot);
   const detail = await candidateDetail(db, candidate, snapshot), placement = detail.candidate.placement_view, evidence = detail.evidence;
   requireValue(!placement.organization.blocks_proposal, 409, 'proposal_placement_review_required');
-  requireValue(candidate.status === 'ready' && placement.review_is_current && evidence && ['official', 'paper', 'experience'].includes(evidence.kind), 409, 'proposal_evidence_required');
+  const selection = placement.selection_is_current ? await selectedMaterial(candidate, snapshot) : null;
+  requireValue(candidate.status === 'ready' && (selection || placement.review_is_current && evidence && ['official', 'paper', 'experience'].includes(evidence.kind)), 409,
+    JSON.parse(candidate.placement_json).material_mode === 'owner_selected' ? 'proposal_content_required' : 'proposal_evidence_required');
   const article = snapshot.articles.find(a => a.id === placement.article?.id && a.primary_domain === placement.domain?.id);
   requireValue(article && /^[a-z0-9][a-z0-9_-]*\.md$/.test(article.file), 409, 'proposal_existing_article_required');
   const attestation = JSON.parse(candidate.placement_json).review;
+  if (!selection) {
   const draftDigest = await sha256(canonical({title: candidate.title, markdown: candidate.draft_markdown,
     article_id: article.id, primary_domain: article.primary_domain, snapshot_revision: attestation.snapshot_revision}));
   requireValue(draftDigest === evidence.content_digest && draftDigest === attestation.draft_digest &&
     evidence.revision === attestation.snapshot_revision && evidence.metadata.candidate_version === candidate.version &&
     evidence.metadata.verification === 'owner_attested', 409, 'proposal_evidence_required');
+  }
   const config = modelConfiguration(env, 'proposal'); requireValue(config.ready, 409, 'proposal_model_required');
   const catalog = (await db.prepare("SELECT id,title FROM knowledge_candidates WHERE owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 30").bind(owner).all()).results;
-  const input = proposalInput({files, candidate, evidence, article, snapshot, catalog});
+  const input = proposalInput({files, candidate, evidence: selection ? null : evidence, selection, article, snapshot, catalog});
   const reuseKey = await sha256(canonical({kind: 'proposal_preparation_v2', candidate_id: candidate.id,
     candidate_version: candidate.version, release_scope: body.release_scope || 'merge_and_deploy', input, provider: config.provider, model: env.MODEL_NAME}));
   const reusable = await db.prepare("SELECT status,response_json,error_code FROM runtime_requests WHERE owner_id=? AND session_id=? AND json_extract(response_json,'$.reuse_key')=? ORDER BY rowid DESC LIMIT 1")
@@ -138,7 +143,7 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
       .bind(requestId, requestId, epoch(), candidate.id, owner, candidate.version, snapshot.revision, snapshot.contract_digest, snapshot.revision, snapshot.revision, candidate.session_id, owner)];
     let result = {kind: 'proposal_preparation', candidate_id: candidate.id, reuse_key: reuseKey, candidate_version: candidate.version, snapshot_revision: snapshot.revision, contract_digest: snapshot.contract_digest, model_name: env.MODEL_NAME, model_provider: config.provider, model_usage: response.usage, decision: value.decision, reason: value.reason, editorial_notes: value.editorial_notes};
     if (value.decision === 'extend') {
-      value.addition_markdown = knowledgeOnlyAddition(value.addition_markdown);
+      value.addition_markdown = knowledgeOnlyNote(value.addition_markdown);
       checkAddition(value.addition_markdown);
       requireValue(!value.addition_markdown.includes(candidate.id) && !value.addition_markdown.includes(candidate.session_id) &&
         !article.text.normalize('NFKC').includes(value.addition_markdown.trim().normalize('NFKC')), 502, 'proposal_duplicate_or_private_content');
@@ -149,14 +154,15 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
       const version = (await db.prepare('SELECT COALESCE(MAX(proposal_version),0)+1 AS n FROM proposal_versions WHERE proposal_id=? AND owner_id=?').bind(candidate.id, owner).first()).n;
       const review = {operation: 'extend_article', candidate_id: candidate.id, candidate_version: candidate.version, article_id: article.id,
         primary_domain: article.primary_domain, narrative: value.narrative, narrative_title: narratives[value.narrative],
-        before_characters: before.length, source_verification: 'owner_attested', fetched_by_agent: false,
+        before_characters: before.length, source_verification: selection ? 'not_requested' : 'owner_attested', fetched_by_agent: false,
         editorial_notes: value.editorial_notes, reason: value.reason, topic_assignment: 'unchanged', graph_changes: 'none',
         validation: 'private_draft_requires_repository_build_and_owner_review'};
       const envelope = {schema_version: 1, proposal_id: candidate.id, proposal_version: version, base_commit: snapshot.revision,
         published_revision: snapshot.revision, index_revision: snapshot.revision, contract_digest: snapshot.contract_digest,
         candidate_ids: [candidate.id], summary: '为《' + article.title + '》补充：' + candidate.title,
         intents: [{kind: 'extend_article', target_id: article.id, reason: value.reason}],
-        evidence: [{source_id: evidence.id, kind: evidence.kind, reference: evidence.reference,
+        ...(selection ? {material_selection: selection} : {}),
+        evidence: selection ? [] : [{source_id: evidence.id, kind: evidence.kind, reference: evidence.reference,
           checked_at: new Date(evidence.checked_at * 1000).toISOString().replace('.000Z', 'Z'),
           verification: evidence.kind === 'experience' ? 'owner_experience' : 'verified', visibility: 'private', supports: [evidence.metadata.supports]}],
         file_changes: [{path: 'content/' + article.file, before_sha256: await sha256(before), after_utf8: after}],

@@ -65,7 +65,8 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
     .bind(candidate, owner, session, 'Synthetic private title', randomUUID(), 'Synthetic private draft.', h.world.snapshot.revision).run();
   const saved = await h.request('/api/candidates/' + candidate, {method: 'PATCH', body: {version: 1, snapshot_revision: h.world.snapshot.revision,
     title: 'Synthetic private title', draft_markdown: 'Synthetic private draft.', primary_domain: article.primary_domain, article_id: article.id, status: 'ready',
-    evidence: {kind: 'experience', reference: 'Private source record must not be published', supports: 'Synthetic private evidence scope', owner_confirmed: true}}});
+    ...(change.simple ? {evidence: null, inclusion_confirmed: true, references: change.references || []} :
+      {evidence: {kind: 'experience', reference: 'Private source record must not be published', supports: 'Synthetic private evidence scope', owner_confirmed: true}})}});
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   h.world.modelResponse = {decision: 'extend', narrative: 'concept', addition_markdown: '## Synthetic publicly reviewed addition\n\nA bounded synthetic public observation.\n',
     reason: 'Private model reason must not be published', editorial_notes: 'Private editorial notes must not be published'};
@@ -74,7 +75,9 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
   const route = '/api/proposals/' + candidate + '/publication';
   const read = () => h.request(route + '?version=1');
   const preview = await read(); assert.equal(preview.status, 200, JSON.stringify(preview.data));
-  const body = {...preview.data.binding, public_digest: preview.data.preview.public_digest, technical_reviewed: true, editorial_reviewed: true, public_scope_confirmed: true, release_scope: change.releaseScope || 'open_pr'};
+  const body = {...preview.data.binding, public_digest: preview.data.preview.public_digest,
+    ...(change.simple ? {content_confirmed: true} : {technical_reviewed: true, editorial_reviewed: true}),
+    public_scope_confirmed: true, release_scope: change.releaseScope || 'open_pr'};
   return {...h, mergeSha, deploy: () => {const a = h.world.snapshot.articles.find(a => a.id === article.id); a.markdown = preview.data.preview.file.after_utf8; a.content_digest = hash(a.markdown); h.world.snapshot.revision = mergeSha;}, candidate, sessionId: session, owner, article, path: route, preview: preview.data, body, read,
     start: (data = body, options = {}) => h.request(route, {method: 'POST', body: data, ...options})};
 }

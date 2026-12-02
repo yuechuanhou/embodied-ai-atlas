@@ -14,7 +14,9 @@ test('preparation extracts current original rules, sends one article representat
   assert.equal(data.target_article.markdown, h.article.markdown);
   assert.equal(data.target_article.text, undefined); assert.equal(data.target_article.sections, undefined);
   assert(data.related_knowledge.every(hit => hit.article_id !== h.article.id));
-  assert(request.system.includes('共同语言与表达')); assert(request.system.includes('证据只支持其明确范围'));
+  assert(request.system.includes('共同语言与表达'));
+  assert(request.system.includes('参考链接选填'));
+  assert(request.system.includes('不因没有引用或未经外部核验而返回 needs_review'));
 });
 
 test('different request IDs reuse unchanged successful and needs-review results, while explicit regeneration is billed once', async t => {

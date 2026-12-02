@@ -2,6 +2,7 @@ import {ApiError, canonical, epoch, exactKeys, json, readJSONRequest, requireVal
 import {proposalDetail} from './proposal-preparation.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
 import {publicProjection} from './publication-projection.js';
+import {selectedMaterial} from './candidate-selection.js';
 import {createPublicationGitHub, publicationConfiguration} from './publication-github.js';
 
 const binding = proposal => ({version: proposal.proposal_version, patch_digest: proposal.patch_digest});
@@ -172,9 +173,9 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       ...(row ? {merge_revision: row.result.merge_sha || null, job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
   }
   async function start(env, owner, id, body) {
-    const fields = ['version','patch_digest','public_digest','technical_reviewed','editorial_reviewed','public_scope_confirmed','resume','release_scope'];
+    const fields = ['version','patch_digest','public_digest','technical_reviewed','editorial_reviewed','content_confirmed','public_scope_confirmed','resume','release_scope'];
     requireValue(exactKeys(body, fields) && Number.isSafeInteger(body.version) && body.version > 0 &&
-      body.technical_reviewed === true && body.editorial_reviewed === true && body.public_scope_confirmed === true &&
+      (body.content_confirmed === true || body.technical_reviewed === true && body.editorial_reviewed === true) && body.public_scope_confirmed === true &&
       (body.resume === undefined || typeof body.resume === 'boolean'), 400, 'publication_review_required');
     const c = publicationConfiguration(env); requireValue(c, 409, 'publication_not_configured');
     const {snapshot, detail} = await context(env, owner, id, body.version, true), proposal = detail.proposal;
@@ -193,7 +194,8 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     requireValue(!body.resume, 409, 'publication_task_not_found');
     const candidate = await candidateFor(env.DB, detail.review.candidate_id, owner);
     const reviewed = await candidateDetail(env.DB, candidate, snapshot);
-    requireValue(reviewed.candidate.placement_view.review_is_current && reviewed.evidence && candidate.status === 'ready', 409, 'proposal_evidence_required');
+    if (proposal.material_selection) requireValue(canonical(await selectedMaterial(candidate, snapshot)) === canonical(proposal.material_selection), 409, 'proposal_content_required');
+    else requireValue(reviewed.candidate.placement_view.review_is_current && reviewed.evidence && candidate.status === 'ready', 409, 'proposal_evidence_required');
     const now = epoch(), jobId = uid(), approvalId = uid(), key = await jobKey(owner, proposal);
     const input = {proposal_id: id, version: body.version, patch_digest: proposal.patch_digest,
       release_scope: proposal.publication.release_scope, configuration_digest: await sha256(canonical(c)), public: preview};

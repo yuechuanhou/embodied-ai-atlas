@@ -29,7 +29,9 @@ for (const old of [false, true]) test((old ? 'legacy' : 'new') + ' source review
   assert.equal(current.candidate.placement_view.source_is_current, false); // Provenance stays exact.
   assert.equal(current.evidence.id, original.evidence.id);
   assert.equal((await h.request('/api/sessions/' + h.sessionId)).data.candidates[0].placement_view.review_is_current, true);
-  assert.match((await h.request(route(h) + '/export?version=2')).data, /核对仍有效/);
+  const exported = (await h.request(route(h) + '/export?version=2')).data;
+  assert.match(exported, /保留历史整理记录/);
+  assert.match(exported, /历史参考：Private source record must not be published/);
   assert.deepEqual(await h.db.prepare('SELECT placement_json,version FROM knowledge_candidates WHERE id=?').bind(h.candidate).first(), stored);
   assert.deepEqual(await h.db.prepare('SELECT COUNT(*) n FROM source_records').first(), records);
   assert.equal(h.world.modelCalls.length, 1);

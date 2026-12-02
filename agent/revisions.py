@@ -13,6 +13,7 @@ CONTRACT_FILES = (
     'agent/runtime/src/proposal-context.js',
     'agent/contracts/article-body-policy.json', 'agent/article_body.py',
     'agent/runtime/src/article-body.js',
+    'agent/runtime/src/candidate-selection.js',
     'scripts/validate_content.py', 'scripts/legacy_articles.json',
     'content/manifest.json', 'content/architecture.json', 'content/topics.json', 'content/anchors.json',
 )

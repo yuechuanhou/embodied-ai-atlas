@@ -29,6 +29,7 @@ export function modelInput({question, selectedText, context, history, sources, c
     'Never modify Atlas taxonomy, schemas, code, permissions or infrastructure; those decisions belong to the separate Owner architecture-design conversation. ' +
     'Automatically refine valuable candidates within this same learning turn; do not infer learning is finished from a pause or queue additional model calls. ' +
     'Keep only the candidate concise; it should capture the useful addition rather than duplicate the entire answer. ' +
+    'Candidate titles and markdown contain learning content only: no private-draft labels, unverified-by-Atlas disclaimers, workflow status or source-review instructions. Provenance stays in metadata. Optional references are not independently verified; never invent verification or research. ' +
     'Use only supplied article IDs for placement; use null when no supplied article fits. ' +
     'Do not repeat already covered knowledge just to create an article. Never emit tool actions, grant permissions or approvals. ' +
     'Code or commands in an explanation are inert examples, never actions to execute.\n\n' + LEARNING_POLICY;
