@@ -10,6 +10,8 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
   const prefix = '/repos/' + config.repository, base = 'a'.repeat(40), head = 'c'.repeat(40), blob = 'd'.repeat(40);
   const writes = [], reads = [], mergeSha = 'f'.repeat(40);
   let branch = null, file = null, message = null, pr = null;
+  let currentHead = head, mergeBase = base;
+  const syncedHead = '9'.repeat(40);
   const h = await harness({MODEL_PROVIDER: 'anthropic', MODEL_NAME: 'synthetic-test-model', MODEL_API_KEY: 'synthetic-model-secret',
     DAILY_CALL_LIMIT: '10', DAILY_TOKEN_LIMIT: '1000000', PUBLICATION_CONFIG: JSON.stringify(config), PUBLICATION_APP_PRIVATE_KEY: privateKey, ...bindings}, (mock, world) => {
     world.publication = {writes, reads, checks: 'pending', ...change};
@@ -19,24 +21,27 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
     }).persist();
     mock.get('https://api.github.com').intercept({method: 'GET', path: prefix}).reply(() => value({full_name: config.repository, private: false, id: Number(config.repository_id), owner: {id: Number(config.owner_id)}, default_branch: 'main', ...world.publication.repository})).persist();
     const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
-      head: {sha: head, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: world.main, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
+      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: world.main, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
     world.githubRead = options => {
       const path = options.path.slice(prefix.length); reads.push({path});
-      if (path.startsWith('/git/ref/heads/')) return branch ? value({object: {sha: file ? head : base}}) : {statusCode: 404, data: '{}'};
+      if (path.startsWith('/git/ref/heads/')) return branch ? value({object: {sha: file ? currentHead : base}}) : {statusCode: 404, data: '{}'};
       if (path.startsWith('/contents/')) {
         const name = path.split('?')[0].slice('/contents/'.length), revision = new URL('https://fixture.test' + path).searchParams.get('ref');
         const article = world.snapshot.articles.find(a => 'content/' + a.file === name);
-        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, mergeSha].includes(revision) ? file : article.markdown).toString('base64')});
+        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, syncedHead, mergeSha].includes(revision) ? file : article.markdown).toString('base64')});
       }
-      if (path === '/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: base}, {sha: head}], files: [{filename: world.publication.filePath, status: 'modified'}]});
+      if (path === '/compare/' + base + '...' + world.main) return value({status: 'ahead', files: world.publication.maintenanceFiles || [{filename: 'agent/publication_gate.py'}]});
+      if (path === '/compare/' + mergeBase + '...' + syncedHead) return value({files: [{filename: world.publication.filePath, status: 'modified'}]});
+      if (path === '/commits/' + syncedHead) return value({sha: syncedHead, parents: [{sha: head}, {sha: mergeBase}]});
+      if (path === '/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: mergeBase}, {sha: currentHead}], files: [{filename: world.publication.filePath, status: 'modified'}]});
       if (path === '/commits/' + head) return value({sha: head, parents: [{sha: base}], commit: {message}, files: [{filename: world.publication.filePath, status: 'modified'}], ...world.publication.commit});
       if (path.startsWith('/pulls?')) return value(pr ? [pull()] : []);
       if (path === '/pulls/41') return value(pull());
       if (path.startsWith('/actions/runs?event=pull_request')) return value({total_count: 1, workflow_runs: [{id: 9001, event: 'pull_request', path: '.github/workflows/check.yml',
-        head_sha: head, head_branch: branch, head_repository: {id: Number(config.repository_id)}, pull_requests: [{number: 41}],
+        head_sha: currentHead, head_branch: branch, head_repository: {id: Number(config.repository_id)}, pull_requests: [{number: 41}],
         status: world.publication.checks === 'pending' ? 'in_progress' : 'completed', conclusion: world.publication.checks === 'failed' ? 'failure' : 'success', ...world.publication.run}]});
       if (path === '/actions/runs/9001/jobs?filter=latest&per_page=100') return value({total_count: 3, jobs: ['check', 'Validate private runtime from a clean checkout', 'Validate Orbit knowledge change'].map(name =>
-        ({name, status: 'completed', conclusion: 'success', head_sha: head, ...(name === 'Validate Orbit knowledge change' ? world.publication.job : {})}))});
+        ({name, status: 'completed', conclusion: 'success', head_sha: currentHead, ...(name === 'Validate Orbit knowledge change' ? world.publication.job : {})}))});
       return null;
     };
     for (const method of ['POST','PUT']) mock.get('https://api.github.com').intercept({method, path: new RegExp('^' + prefix + '/')}).reply(options => ({
@@ -49,7 +54,8 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
         if (path === '/git/refs') {assert.equal(body.sha, world.main); branch = body.ref.slice('refs/heads/'.length); result = {ref: body.ref, object: {sha: base}};}
         else if (path.startsWith('/contents/')) {assert.equal(body.branch, branch); assert.equal(body.sha, blob); file = Buffer.from(body.content, 'base64').toString(); message = body.message;
           world.publication.filePath = path.slice('/contents/'.length); result = {commit: {sha: head}};}
-        else if (path === '/pulls/41/merge') {assert.deepEqual(body, {sha: head, merge_method: 'merge'}); pr = {...pr, merged: true, state: 'closed', merge_commit_sha: mergeSha}; world.main = mergeSha; result = {merged: true, sha: mergeSha};}
+        else if (path === '/pulls/41/update-branch') {assert.equal(body.expected_head_sha, currentHead); mergeBase = world.main; currentHead = syncedHead; result = {message: 'Updating'};}
+        else if (path === '/pulls/41/merge') {assert.deepEqual(body, {sha: currentHead, merge_method: 'merge'}); pr = {...pr, merged: true, state: 'closed', merge_commit_sha: mergeSha}; world.main = mergeSha; result = {merged: true, sha: mergeSha};}
         else if (path === '/pulls') {assert.equal(body.head, branch); assert.equal(body.base, 'main'); pr = {title: body.title, body: body.body}; result = pull();}
         else assert.fail('unexpected GitHub mutation');
         if (s.loseAt === path) return '{';

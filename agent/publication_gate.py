@@ -10,7 +10,7 @@ import re
 import subprocess
 
 from agent.change_validation import require, validate_content_changes
-from agent.revisions import canonical_bytes, contract_digest
+from agent.revisions import CONTRACT_FILES, canonical_bytes, contract_digest
 
 PREFIX = 'Atlas-Publication: '
 FIELDS = {'schema_version', 'operation', 'base_commit', 'contract_digest',
@@ -27,16 +27,32 @@ def validate_publication(*, root, base, head):
     root = Path(root).resolve()
     require(all(re.fullmatch(r'[a-f0-9]{40}', value or '') for value in (base, head)), 'Invalid Git revision')
     require(git(root, 'rev-parse', 'HEAD').decode().strip() == base, 'Validator must run from the trusted base checkout')
-    parents = git(root, 'rev-list', '--parents', '-n', '1', head).decode().strip().split()
-    require(parents == [head, base], 'Orbit change must be one commit on the approved base')
-    message = git(root, 'show', '-s', '--format=%B', head).decode('utf-8').strip()
+    parents = git(root, 'show', '-s', '--format=%P', head).decode().split()
+    synchronized = len(parents) == 2 and parents[1] == base
+    require(parents == [base] or synchronized, 'Unexpected publication commit parents')
+    source = parents[0] if synchronized else head
+    if synchronized and git(root, 'rev-parse', '--is-shallow-repository').strip() == b'true':
+        # The depth-two CI checkout contains the parents but not the original receipt's baseline.
+        git(root, 'fetch', '--quiet', '--no-tags', '--unshallow', 'origin', base, head)
+    source_parents = git(root, 'show', '-s', '--format=%P', source).decode().split()
+    require(len(source_parents) == 1, 'Original public append must have one parent')
+    source_base = source_parents[0]
+    message = git(root, 'show', '-s', '--format=%B', source).decode('utf-8').strip()
     require(message.startswith('Atlas knowledge update\n\n' + PREFIX), 'Missing public publication receipt')
     encoded = message[len('Atlas knowledge update\n\n' + PREFIX):]
     receipt = json.loads(encoded)
     require(isinstance(receipt, dict) and set(receipt) == FIELDS and type(receipt['schema_version']) is int and
             receipt['schema_version'] == 1 and receipt['operation'] == 'extend_article', 'Unsupported public receipt')
     require(encoded.encode() == canonical_bytes(receipt), 'Receipt must be canonical')
-    require(receipt['base_commit'] == base and receipt['contract_digest'] == contract_digest(root), 'Base or contract changed')
+    require(receipt['base_commit'] == source_base, 'Original receipt base changed')
+    if synchronized:
+        git(root, 'merge-base', '--is-ancestor', source_base, base)
+        changed_rules = git(root, 'diff', '--name-only', '-z', source_base, base, '--', *CONTRACT_FILES).decode().split('\0')[:-1]
+        require(set(changed_rules) <= {'agent/publication_gate.py'}, 'Content or editorial rules changed')
+        old_rules = {name: hashlib.sha256(git(root, 'show', source_base + ':' + name)).hexdigest() for name in CONTRACT_FILES}
+        require(receipt['contract_digest'] == hashlib.sha256(canonical_bytes(old_rules)).hexdigest(), 'Original contract changed')
+    else:
+        require(receipt['contract_digest'] == contract_digest(root), 'Base or contract changed')
     for key in ('before_sha256', 'after_sha256'):
         require(isinstance(receipt[key], str) and re.fullmatch(r'[a-f0-9]{64}', receipt[key]), 'Invalid content digest')
     name = receipt['path']
@@ -47,6 +63,10 @@ def validate_publication(*, root, base, head):
     changed = git(root, 'diff', '--name-only', '-z', base, head).decode().split('\0')
     require(changed == [name, ''], 'Unexpected file changes')
     require(git(root, 'ls-tree', head, '--', name).decode().startswith('100644 blob '), 'Article must be a regular file')
+    if synchronized:
+        require(git(root, 'diff', '--name-only', '-z', source_base, source).decode().split('\0') == [name, ''], 'Original change touched other files')
+        for earlier, later in ((source_base, base), (source, head)):
+            require(git(root, 'ls-tree', earlier, '--', name) == git(root, 'ls-tree', later, '--', name), 'Synchronized article differs')
     before = (root / name).read_bytes()
     after = git(root, 'show', head + ':' + name)
     require(len(before) < 500_000 and len(before) < len(after) <= len(before) + 60_000 and after.startswith(before), 'Only a bounded exact article append is supported')

@@ -1,11 +1,11 @@
 export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) {
   let root = null, detail = null, state = null, timer = null, serial = 0, busy = false, uncertain = false;
   const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
-  const labels = {not_configured: '公开 PR 身份尚未接入 · 可先审阅', private_review: '私人审阅 · 尚未公开', creating: '正在创建已确认的公开 PR',
+  const labels = {awaiting_ci: '公开 PR 已创建 · 等待 GitHub 启动检查', renewal_required: '发布授权已到期 · 可重新授权原 PR', renewal_sync_required: '发布授权已到期 · 原 PR 需同步最新 main', not_configured: '公开 PR 身份尚未接入 · 可先审阅', private_review: '私人审阅 · 尚未公开', creating: '正在创建已确认的公开 PR',
     awaiting_resume: '已核对完成的阶段 · 可继续原任务', pending: '公开 PR 已创建 · CI 检查中', passed: 'CI 检查通过 · 待独立确认合并',
     failed: 'CI 未通过 · PR 内容已经公开，尚未上线', outcome_unknown: '执行结果待核对 · 暂不重复创建',
     closed: '公开 PR 已关闭', base_changed: 'main 已变化 · 需要重新核对', merged_externally: 'PR 已在外部合并 · 部署与索引尚需核对', deploying: '已合并 · 正在核对部署与知识索引', published: '已发布 · 网站与知识索引已更新', deployment_changed: '合并后 main 又有更新 · 请核对最新网站', publication_merge_not_ready: 'GitHub 合并条件尚未就绪 · 等待下次核对'};
-  const errors = {publication_review_required: '请确认这一版正文可以公开放入网站。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
+  const errors = {publication_branch_sync_required: '请先同步原 PR，再审阅并授权。', publication_renewal_unavailable: '此任务暂时无法重新授权，请核对原 PR 状态。', publication_review_required: '请确认这一版正文可以公开放入网站。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
     proposal_workflow_content: '此版本正文包含私人整理或发布流程说明，请返回重新整理后审阅。',
     publication_scope_changed: '拟公开内容已变化，请重新打开审阅。', publication_reconcile_required: '请先核对已有任务，避免重复创建。',
     publication_not_configured: '创建 PR 的服务身份尚未接入。', publication_approval_expired: '原批准已到期，请保留已完成阶段并重新核对。',
@@ -33,6 +33,25 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
     const actions = node('div', '', 'dialog-actions');
     const refresh = node('button', '核对任务与 CI 状态'); refresh.type = 'button'; refresh.disabled = busy; refresh.onclick = () => refreshState(serial);
     actions.append(refresh);
+    if (state?.renewal && p && onScopeChanged) {
+      const sync = state.renewal.sync_required;
+      root.append(node('p', '原 PR #' + pr.number + ' · main ' + state.renewal.base.slice(0, 7) + ' · PR ' + state.renewal.head.slice(0, 7)));
+      const renew = node('button', sync ? '同步原 PR 到最新 main' : '重新授权并发布此版本', 'send');
+      renew.type = 'button'; renew.disabled = busy;
+      renew.onclick = async () => {
+        const ticket = serial;
+        busy = true; onBusy(true); render();
+        try {
+          const result = await api(path() + (sync ? '/sync-branch' : '/renew'), 'POST',
+            {...state.binding, digest: state.renewal.digest, confirmed: true});
+          if (ticket !== serial) return;
+          if (sync) announce('已请求同步原 PR，完成后即可重新授权。');
+          else {announce('已重新授权原 PR，系统将核对检查并发布。'); await onScopeChanged(result.version);}
+        } catch (e) {if (ticket === serial) state = {...state, error_code: e.message};}
+        finally {if (ticket === serial) {busy = false; onBusy(false); render(); if (sync) schedule(ticket);} else onBusy(false);}
+      };
+      actions.append(renew);
+    }
     if (canCreate || state?.resume_available) {
       const resume = !!state.resume_available, create = node('button', resume ? '继续已确认任务' : auto ? '确认公开并发布此版本' : '确认公开并仅创建 PR', 'send'); create.type = 'button';
       create.disabled = busy;
@@ -52,7 +71,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
   }
   function schedule(ticket) {
     clearTimeout(timer);
-    if (['creating','pending','outcome_unknown','deploying','publication_merge_not_ready'].includes(state?.status)) timer = setTimeout(() => refreshState(ticket), 6000);
+    if (['creating','awaiting_ci','pending','renewal_sync_required','outcome_unknown','deploying','publication_merge_not_ready'].includes(state?.status)) timer = setTimeout(() => refreshState(ticket), 6000);
   }
   function accept(next) {
     const p = next.preview;

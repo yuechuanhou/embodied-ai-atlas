@@ -55,7 +55,13 @@ export function createPublicationGitHub(fetchImpl = fetch) {
       async function verifyHead(p, head) {
         requireValue(hex40(head) && head !== p.base_commit, 409, 'publication_head_mismatch');
         const commit = await api('/commits/' + head);
-        requireValue(commit.sha === head && commit.parents?.length === 1 && commit.parents[0].sha === p.base_commit &&
+        if (p.sync_parent) {
+          requireValue(commit.sha === head && commit.parents?.length === 2 && commit.parents[0].sha === p.sync_parent &&
+            commit.parents[1].sha === p.base_commit, 409, 'publication_head_mismatch');
+          const delta = await api('/compare/' + p.base_commit + '...' + head);
+          requireValue(delta.files?.length === 1 && delta.files[0].filename === p.file.path && delta.files[0].status === 'modified',
+            409, 'publication_head_mismatch');
+        } else requireValue(commit.sha === head && commit.parents?.length === 1 && commit.parents[0].sha === p.base_commit &&
           commit.commit?.message === p.commit_message && Array.isArray(commit.files) && commit.files.length === 1 &&
           commit.files[0].filename === p.file.path && commit.files[0].status === 'modified', 409, 'publication_head_mismatch');
         const file = await api('/contents/' + p.file.path + '?ref=' + head);
@@ -97,6 +103,36 @@ export function createPublicationGitHub(fetchImpl = fetch) {
           const r = await api('/contents/' + p.file.path, 'PUT', {branch: p.branch, sha: beforeSha, content: encode(p.file.after_utf8), message: p.commit_message});
           requireValue(hex40(r.commit?.sha), 503, 'publication_outcome_unknown'); await verifyHead(p, r.commit.sha); return r.commit.sha;
         },
+        async renewalHead(previous, saved, target, rulePaths) {
+          const original = previous.sync_parent || saved.head;
+          const originalBase = JSON.parse(previous.commit_message.split('Atlas-Publication: ')[1]).base_commit;
+          await verifyHead({...previous, base_commit: originalBase, sync_parent: null}, original);
+          requireValue(await this.main() === target.base_commit, 409, 'publication_basis_changed');
+          const head = await branch(previous.branch);
+          const pr = await api('/pulls/' + saved.number);
+          const view = verifyPR(pr, previous, head);
+          requireValue(view.state === 'open' && !view.merged && !pr.draft && pr.base.sha === target.base_commit,
+            409, 'publication_pr_mismatch');
+          if (target.base_commit !== originalBase) {
+            const comparison = await api('/compare/' + originalBase + '...' + target.base_commit);
+            requireValue(comparison.status === 'ahead' && Array.isArray(comparison.files) && comparison.files.length < 300 &&
+              comparison.files.every(file => [file.filename, file.previous_filename].filter(Boolean).every(name =>
+                !rulePaths.includes(name) || name === 'agent/publication_gate.py')), 409, 'publication_basis_changed');
+            if (head === original) {
+              await this.before(target);
+              return {...view, sync_required: true};
+            }
+            target.sync_parent = original;
+          }
+          requireValue(target.sync_parent || head === original, 409, 'publication_head_changed');
+          await verifyHead(target, head);
+          await this.before(target);
+          return view;
+        },
+        async synchronizePR(pr, base) {
+          requireValue(await this.main() === base, 409, 'publication_basis_changed');
+          await api('/pulls/' + pr.number + '/update-branch', 'PUT', {expected_head_sha: pr.head});
+        },
         verifyHead,
         merged,
         async merge(p, saved, guard) {
@@ -133,7 +169,8 @@ export function createPublicationGitHub(fetchImpl = fetch) {
             run.head_sha === saved.head && run.head_branch === p.branch && String(run.head_repository?.id) === c.repository_id &&
             run.pull_requests?.some(item => item.number === saved.number));
           matches.sort((a, b) => b.id - a.id); const run = matches[0];
-          if (!run || run.status !== 'completed') return {...view, checks: 'pending', merge_allowed: false};
+          if (!run) return {...view, checks: 'awaiting_ci', merge_allowed: false};
+          if (run.status !== 'completed') return {...view, checks: 'pending', merge_allowed: false};
           if (run.conclusion !== 'success') return {...view, checks: 'failed', merge_allowed: false};
           const jobs = await api('/actions/runs/' + run.id + '/jobs?filter=latest&per_page=100');
           requireValue(Array.isArray(jobs.jobs) && jobs.total_count <= 100, 503, 'publication_github_unavailable');

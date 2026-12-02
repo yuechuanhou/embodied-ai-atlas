@@ -42,7 +42,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     get('proposal-version').value = String(proposal.proposal_version);
     const usage = metadata?.saved_result?.model_usage;
     get('proposal-export').hidden = false; get('proposal-export').href = '/api/proposals/' + candidate.id + '/export?version=' + proposal.proposal_version;
-    get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已变化，需重新生成' : '待校验与审阅');
+    get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已更新，请查看下方发布状态' : '待校验与审阅');
     const content = get('proposal-content');
     if (usage) content.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
     content.append(node('h3', proposal.summary), node('p', '文体：' + review.narrative_title),
