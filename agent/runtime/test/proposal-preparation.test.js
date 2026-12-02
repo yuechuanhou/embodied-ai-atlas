@@ -8,14 +8,14 @@ const enabled = {MODEL_PROVIDER: 'anthropic', MODEL_NAME: 'synthetic-test-model'
 const generated = {decision: 'extend', narrative: 'concept', addition_markdown: '## Synthetic recovery-safe addition\n\nA synthetic bounded observation for automated tests only.\n',
   reason: 'The synthetic addition is absent from the target article.', editorial_notes: 'Owner must review the new wording, supporting conditions and public scope.'};
 const evidence = {kind: 'experience', reference: 'Synthetic private laboratory record', supports: 'This synthetic observation applies only to the stated fixture.', owner_confirmed: true};
-async function prepared(t, bindings = {}) {
+async function prepared(t, bindings = {}, draft = 'A synthetic bounded observation.') {
   const h = await harness({...enabled, ...bindings}); t.after(h.dispose); await h.sync(); h.sessionId = await h.session();
   const session = await h.db.prepare('SELECT * FROM sessions WHERE id=?').bind(h.sessionId).first();
   h.candidateId = randomUUID(); h.article = h.world.snapshot.articles.find(a => a.id === 'sensors-and-estimation');
   await h.db.prepare("INSERT INTO knowledge_candidates(id,owner_id,session_id,title,dedup_key,status,evidence_status,draft_markdown,placement_json,source_revision,created_at,updated_at) VALUES(?,?,?,?,?,'researching','insufficient',?,'{}',?,1,1)")
-    .bind(h.candidateId, session.owner_id, h.sessionId, 'Synthetic article addition', randomUUID(), 'A synthetic bounded observation.', h.world.snapshot.revision).run();
+    .bind(h.candidateId, session.owner_id, h.sessionId, 'Synthetic article addition', randomUUID(), draft, h.world.snapshot.revision).run();
   const saved = await h.request('/api/candidates/' + h.candidateId, {method: 'PATCH', body: {version: 1, snapshot_revision: h.world.snapshot.revision,
-    title: 'Synthetic article addition', draft_markdown: 'A synthetic bounded observation.', primary_domain: h.article.primary_domain, article_id: h.article.id, status: 'ready', evidence}});
+    title: 'Synthetic article addition', draft_markdown: draft, primary_domain: h.article.primary_domain, article_id: h.article.id, status: 'ready', evidence}});
   assert.equal(saved.status, 200);
   h.body = {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: 'open_pr'};
   h.path = '/api/candidates/' + h.candidateId + '/proposals';
@@ -64,6 +64,28 @@ test('idempotency survives lost responses and immutable historical proposal vers
   assert.notEqual(v1.proposal.patch_digest, v2.proposal.patch_digest); assert(!v1.files[0].after_utf8.includes('Another synthetic condition.'));
   await assert.rejects(h.db.prepare("UPDATE proposal_versions SET envelope_json='{}' WHERE proposal_id=?").bind(h.candidateId).run());
   assert.equal((await h.request(h.path)).data.latest, 2);
+});
+
+test('workflow labels are removed before private preview without changing the candidate or adding a model call', async t => {
+  const raw = '## Synthetic knowledge（私人草稿，未经验证）\n\n**状态：待查证 · 未发布**\n\n该结果仅在仿真中验证，尚缺独立复现。';
+  const h = await prepared(t, {}, raw);
+  h.world.modelResponse = {...generated, addition_markdown: raw};
+  const first = await h.generate(); assert.equal(first.status, 200, JSON.stringify(first.data));
+  const detail = (await h.request('/api/proposals/' + h.candidateId + '?version=1')).data;
+  assert(!detail.files[0].addition.includes('私人草稿')); assert(!detail.files[0].addition.includes('待查证'));
+  assert(detail.files[0].addition.includes('仅在仿真中验证，尚缺独立复现'));
+  assert.equal(detail.files[0].before_utf8, h.article.markdown);
+  assert.equal((await h.db.prepare('SELECT draft_markdown FROM knowledge_candidates WHERE id=?').bind(h.candidateId).first()).draft_markdown, raw);
+  assert(h.world.modelCalls[0].request.system.includes('公开正文只保留知识内容'));
+  assert.deepEqual((await h.generate()).data, first.data); assert.equal(h.world.modelCalls.length, 1);
+});
+
+test('mixed workflow commentary fails without silently deleting technical prose or retrying a paid generation', async t => {
+  const h = await prepared(t);
+  h.world.modelResponse = {...generated, addition_markdown: '## Synthetic knowledge\n\n这份私人草稿需要公开审阅，结果仅在仿真中验证。'};
+  assert.equal((await h.generate()).data.error, 'proposal_workflow_content');
+  assert.equal((await h.db.prepare('SELECT COUNT(*) n FROM proposal_versions').first()).n, 0);
+  assert.equal((await h.generate()).status, 409); assert.equal(h.world.modelCalls.length, 1);
 });
 
 test('unreviewed evidence, changed candidate, stale main and altered rules fail before model calls', async t => {

@@ -1,0 +1,18 @@
+[
+  {"name":"Chinese heading metadata","markdown":"## 遥操原理（私人草稿，未经验证）\n\n该结果仅适用于所述控制接口。","cleaned":"## 遥操原理\n\n该结果仅适用于所述控制接口。","raw_blocked":true,"blocked":false},
+  {"name":"Repeated card state copied into prose","markdown":"## 测量机制\n\n**状态：待查证 · 待查证 · v1**\n\n时间偏移需要标定。","cleaned":"## 测量机制\n\n\n\n时间偏移需要标定。","raw_blocked":true,"blocked":false},
+  {"name":"English heading and private label","markdown":"## Sampling (Private draft, unverified)\n\n> Private draft\n\nThe frequency depends on the task.","cleaned":"## Sampling\n\n\n\nThe frequency depends on the task.","raw_blocked":true,"blocked":false},
+  {"name":"Workflow instructions mixed with knowledge","markdown":"## 参数\n\n这份私人草稿需核对并准备提案，数值只适用于该设备。","raw_blocked":true,"blocked":true},
+  {"name":"Publication attestation","markdown":"## 测量\n\n本人已核对本版；确认公开并发布此版本。","raw_blocked":true,"blocked":true},
+  {"name":"Ambiguous uncertainty tag cannot be silently erased","markdown":"## 实验结果（未经验证）\n\n假设 A 成立。","raw_blocked":true,"blocked":true},
+  {"name":"Scientific uncertainty remains knowledge","markdown":"## 实验局限\n\n该模型尚未经独立验证；结果只在仿真中复现。未验证的假设需要进一步实验，时间偏移仍需标定。","raw_blocked":false,"blocked":false},
+  {"name":"Research qualifiers and technical identifiers","markdown":"## 方法\n\n作者报告 100 Hz，但未独立复现。候选轨迹通过约束筛选；私人数据应去标识化。\n\n```python\nunverified = not reproduced\n```","raw_blocked":false,"blocked":false},
+  {"name":"Tools as actual subject matter","markdown":"## 自动化验证\n\nGitHub PR 与 CI 可执行软件测试；构建通过不证明技术结论正确。","raw_blocked":false,"blocked":false},
+  {"name":"Fenced data is never silently modified","markdown":"## 字段示例\n\n```text\n私人草稿\n```","raw_blocked":true,"blocked":true},
+  {"name":"Normalized and Markdown-formatted workflow text","markdown":"## 参数\n\n这是一份私​人**草稿**。","raw_blocked":true,"blocked":true},
+  {"name":"Retain the technical meaning of state","markdown":"## 状态估计\n\n状态：尚未观测。实验报告的结论目前未经验证。数据批次等待入库，需经过质量检查。","raw_blocked":false,"blocked":false},
+  {"name":"Self-referential generation disclaimer","markdown":"## 控制原理\n\n本节由 Orbit 整理；以下内容为模型补充。","raw_blocked":true,"blocked":true},
+  {"name":"AI-generated data is legitimate subject matter","markdown":"## 生成式数据\n\n本文研究由 AI 生成的机器人训练数据，需验证物理一致性。","raw_blocked":false,"blocked":false},
+  {"name":"Bare versioned card metadata","markdown":"## 控制原理\n\n待查证 · 待查证 · v1\n\n适用范围为该接口。","cleaned":"## 控制原理\n\n\n\n适用范围为该接口。","raw_blocked":true,"blocked":false},
+  {"name":"Draft heading suffix requires explicit preparation","markdown":"## 控制原理（草稿，待查证）\n\n适用条件需要保留。","raw_blocked":true,"blocked":true}
+]

@@ -13,9 +13,25 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from agent.revisions import CONTRACT_FILES, canonical_bytes, copy_contract_files
+from agent.article_body import has_workflow_content
 
 
 class ContentContracts(unittest.TestCase):
+    def test_article_body_policy_matches_runtime_cases(self):
+        cases = json.loads((ROOT / 'agent/runtime/test/fixtures/article-body.json').read_text())
+        for item in cases:
+            with self.subTest(name=item['name']):
+                self.assertEqual(has_workflow_content(item['markdown']), item['raw_blocked'])
+                self.assertEqual(has_workflow_content(item.get('cleaned', item['markdown'])), item['blocked'])
+
+    def test_repository_validation_rejects_workflow_prose_but_retains_technical_uncertainty(self):
+        path = self.root / 'content/overview.md'
+        original = path.read_text()
+        path.write_text(original + '\n## 实验限制\n\n该结果只在仿真中验证，尚缺独立复现。\n')
+        self.run_script('scripts/validate_content.py')
+        path.write_text(original + '\n## 新知识（私人草稿，未经验证）\n')
+        self.run_script('scripts/validate_content.py', succeeds=False)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.temp.name) / "atlas"

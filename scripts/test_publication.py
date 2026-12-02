@@ -68,6 +68,11 @@ class PublicPublicationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_publication(root=self.root, base=self.base, head=head)
 
+    def test_public_git_after_image_cannot_introduce_workflow_text(self):
+        head = self.commit(after=self.before + '\n## 参数（私人草稿，未经验证）\n\n某个知识结论。\n')
+        with self.assertRaisesRegex(ValueError, 'drafting or publication workflow'):
+            validate_publication(root=self.root, base=self.base, head=head)
+
     def test_original_content_rewrite_and_extra_file_are_rejected(self):
         for options in ({'after': 'Synthetic rewrite\n' + self.before}, {'extra': True}):
             with self.subTest(options=list(options)):

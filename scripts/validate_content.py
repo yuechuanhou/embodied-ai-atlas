@@ -5,6 +5,9 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from agent.article_body import has_workflow_content
+
 CONTENT = ROOT / "content"
 manifest = json.loads((CONTENT / "manifest.json").read_text(encoding="utf-8"))
 architecture = json.loads((CONTENT / "architecture.json").read_text(encoding="utf-8"))
@@ -55,6 +58,8 @@ for p in entries:
         errors.append(f"{name}: invalid file path")
         continue
     source = path.read_text(encoding="utf-8")
+    if has_workflow_content(source):
+        errors.append(f"{name}: article contains private drafting or publication workflow text")
     headings[name] = [x.strip() for x in re.findall(r"^#{1,3}\s+(.+)$", source, flags=re.MULTILINE)]
     for target in re.findall(r"\]\(\?page=([a-zA-Z0-9_-]+)", source):
         if target not in known and target != "home":

@@ -6,6 +6,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
     failed: 'CI 未通过 · PR 内容已经公开，尚未上线', outcome_unknown: '执行结果待核对 · 暂不重复创建',
     closed: '公开 PR 已关闭', base_changed: 'main 已变化 · 需要重新核对', merged_externally: 'PR 已在外部合并 · 部署与索引尚需核对', deploying: '已合并 · 正在核对部署与知识索引', published: '已发布 · 网站与知识索引已更新', deployment_changed: '合并后 main 又有更新 · 请核对最新网站', publication_merge_not_ready: 'GitHub 合并条件尚未就绪 · 等待下次核对'};
   const errors = {publication_review_required: '请先核对技术依据、行文和全部公开内容。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
+    proposal_workflow_content: '此版本正文包含私人整理或发布流程说明，请返回重新整理后审阅。',
     publication_scope_changed: '拟公开内容已变化，请重新打开审阅。', publication_reconcile_required: '请先核对已有任务，避免重复创建。',
     publication_not_configured: '创建 PR 的服务身份尚未接入。', publication_approval_expired: '原批准已到期，请保留已完成阶段并重新核对。',
     publication_github_unavailable: '暂时无法读取 GitHub 状态。', publication_head_changed: '公开分支已被修改，请核对准确差异。'};
