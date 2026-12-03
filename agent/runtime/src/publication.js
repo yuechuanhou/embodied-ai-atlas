@@ -2,7 +2,7 @@ import {confirmRenewal, reviewRenewal} from './publication-renewal.js';
 import {ApiError, canonical, epoch, exactKeys, json, readJSONRequest, requireValue, sha256, uid} from './common.js';
 import {proposalDetail} from './proposal-preparation.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
-import {publicProjection} from './publication-projection.js';
+import {publicProjection, publicationFiles} from './publication-projection.js';
 import {selectedMaterial} from './candidate-selection.js';
 import {createPublicationGitHub, publicationConfiguration} from './publication-github.js';
 
@@ -64,7 +64,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       }
       if (row.result.phase === 'branch_created') {
         requireValue(await api.branch(p.branch) === p.base_commit, 409, 'publication_head_changed');
-        await write('commit', 'commit_created', () => api.commit(p, row.result.before_blob_sha));
+        await write('commit', 'commit_created', () => api.commit(p, row.result.before_blob_sha, () => allowed(env, owner, proposal, row, c)));
       }
       if (row.result.phase === 'commit_created') {
         requireValue(await api.branch(p.branch) === row.result.head, 409, 'publication_head_changed');
@@ -96,6 +96,10 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     }
     const target = snapshot.articles.find(a => 'content/' + a.file === row.input.public.file.path);
     requireValue(target?.content_digest === row.input.public.file.after_sha256, 409, 'publication_index_mismatch');
+    for (const file of publicationFiles(row.input.public).filter(f => f.path.endsWith('.json'))) {
+      const actual = snapshot.proposal_context?.[file.path];
+      requireValue(typeof actual === 'string' && await sha256(actual) === file.after_sha256, 409, 'publication_index_mismatch');
+    }
     row = await save(env.DB, row, {...row.result, phase: 'indexed', published_revision: snapshot.revision}, {status: 'succeeded', milestone: 'indexed'});
     return {row, state: 'published'};
   }

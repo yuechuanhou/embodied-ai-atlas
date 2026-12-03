@@ -19,7 +19,7 @@ export function createCandidateEditor({get, api, announce, onSaved, onPrepare, i
   const option = (value, label) => {const el = document.createElement('option'); el.value = value; el.textContent = label; return el;};
   function articleOptions(selected = '') {
     const domain = get('candidate-domain').value, select = get('candidate-article');
-    select.replaceChildren(option('', '尚未指定'));
+    select.replaceChildren(option('', '自动判断：追加已有文章或新建文章'));
     for (const article of detail.articles.filter(a => a.primary_domain === domain)) select.append(option(article.id, article.title));
     select.value = [...select.options].some(o => o.value === selected) ? selected : '';
     controls();
@@ -28,7 +28,7 @@ export function createCandidateEditor({get, api, announce, onSaved, onPrepare, i
     for (const field of form.querySelectorAll('input,textarea,select,button')) field.disabled = saving || loading;
     get('candidate-save').textContent = saving ? '正在保存…' : '保存笔记';
     get('candidate-save').disabled = saving || loading || !detail; get('candidate-export').hidden = !detail || loading;
-    get('candidate-prepare').disabled = saving || loading || !detail || !get('candidate-article').value || !get('candidate-domain').value;
+    get('candidate-prepare').disabled = saving || loading || !detail || !get('candidate-domain').value;
   }
   function preview() {get('candidate-preview').replaceChildren(renderMarkdown(get('candidate-body').value || '尚无正文。', document));}
   async function open(id, source) {

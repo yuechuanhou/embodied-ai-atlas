@@ -81,7 +81,8 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
   }
   function accept(next) {
     const p = next.preview;
-    if (next.binding?.patch_digest !== detail.proposal.patch_digest || (p && (p.file.path !== detail.files[0].path || p.file.after_utf8 !== detail.files[0].after_utf8)))
+    const projected = p && (p.files || [p.file]);
+    if (next.binding?.patch_digest !== detail.proposal.patch_digest || (p && (projected.length !== detail.files.length || projected.some((f,i) => f.path !== detail.files[i].path || f.after_utf8 !== detail.files[i].after_utf8))))
       throw Error('publication_scope_changed');
     state = next; uncertain = false;
   }

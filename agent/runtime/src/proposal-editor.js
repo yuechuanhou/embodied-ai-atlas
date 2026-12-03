@@ -10,7 +10,12 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
   const node = (tag, text = '', cls = '') => {const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el;};
   const errors = {proposal_evidence_required: '请重新打开笔记，点击整理成稿。', proposal_content_required: '笔记内容或归类已变化，请重新打开并整理成稿。',
     proposal_placement_review_required: '归属尚未明确或需要架构讨论；候选已私有保存，不会强行入库。',
-    proposal_existing_article_required: '本轮先支持已有文章的增补。请在候选审阅中选择目标文章；新文章与 Topic 注册后续接入。',
+    proposal_existing_article_required: '请重新打开笔记，选择分类并点击整理成稿，由 Orbit 判断追加或新建。',
+    invalid_placement_decision: '知识去向判断与已比较内容不一致，请核对材料后重新整理。',
+    article_identity_exists: '该文章或知识主题已存在，请沿用现有正式位置。',
+    invalid_new_article: '新文章的标题、章节或归属不完整，未保存提案。',
+    invalid_new_article_relation: '新文章关联未能对应现有知识，请重新整理。',
+    invalid_new_article_view: '新文章入口未能对应现有导航，请重新整理。',
     proposal_rules_unavailable: '当前快照尚未包含完整入库规范，请同步最新网站内容。',
     proposal_contract_changed: '规范摘要不一致，请同步后重新核对。', proposal_sync_required: '暂时无法确认最新网站版本，请同步后重新打开。',
     proposal_base_changed: '生成期间网站已更新，本次未保存提案；请对照新版本重新准备。',
@@ -45,22 +50,33 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已更新，请查看下方发布状态' : '待校验与审阅');
     const content = get('proposal-content');
     if (usage) content.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
-    content.append(node('h3', proposal.summary), node('p', '文体：' + review.narrative_title),
-      node('p', review.reason), node('p', '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
+    const isNew = review.operation === 'new_article';
+    content.append(node('h3', proposal.summary), node('p', (isNew ? '新建独立文章' : '追加已有文章') + ' · ' + review.narrative_title),
+      node('p', review.reason), node('p', '归属：' + (review.primary_domain_title || review.primary_domain)),
+      node('p', isNew ? '原始私人笔记已保留；以下是拟发布的新文章。' : '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
+    if (isNew) {
+      for (const edge of review.new_article.relations) content.append(node('p', '关联：' + edge.type + ' → ' + edge.target + ' · ' + edge.reason));
+      for (const view of review.new_article.views) content.append(node('p', '入口：' + view.id + ' · ' + view.reason));
+    }
     const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '整理说明与参考资料（选看）'), node('p', review.editorial_notes));
     for (const evidence of proposal.evidence) notes.append(node('p', evidence.kind + ' · 本人核对记录：' + evidence.reference), node('p', '支持范围：' + evidence.supports.join('；')));
     for (const reference of proposal.material_selection?.references || []) notes.append(node('p', reference)); content.append(notes);
     for (const file of files) {
+      if (file.path.endsWith('.json')) {
+        const registry = node('details'); registry.append(node('summary', '登记变更 · ' + file.path),
+          node('pre', '修改前\n' + file.before_utf8 + '\n修改后\n' + file.after_utf8, 'proposal-diff'));
+        content.append(registry); continue;
+      }
       content.append(node('h3', '拟新增正文'));
       const addition = node('section', '', 'message-content proposal-addition'); addition.append(renderMarkdown(file.addition, document)); content.append(addition);
-      const diff = node('details'); diff.append(node('summary', '完整差异 · 保留原文，仅新增'));
+      const diff = node('details'); diff.append(node('summary', isNew ? '完整差异 · 新建文章' : '完整差异 · 保留原文，仅新增'));
       const pre = node('pre', '--- ' + file.path + '\n+++ ' + file.path + '\n' +
-        file.before_utf8.split('\n').map(line => ' ' + line).join('\n') + '\n' + file.addition.split('\n').map(line => '+' + line).join('\n'), 'proposal-diff');
+        (file.before_utf8 || '').split('\n').map(line => ' ' + line).join('\n') + '\n' + file.addition.split('\n').map(line => '+' + line).join('\n'), 'proposal-diff');
       diff.append(pre); content.append(diff);
       const after = node('details'); after.append(node('summary', '完整修改后文件'));
       after.append(node('pre', file.after_utf8, 'proposal-diff')); content.append(after);
     }
-    content.append(node('p', '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
+    content.append(node('p', isNew ? '新正文和所列登记变更将一起发布；分类体系与既有知识身份保持不变。' : '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
     if (detail.validation?.enabled) await validationPanel.show(detail);
     else await publicationPanel.show(detail, content);
     get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-generate').classList.remove('send');
@@ -83,7 +99,8 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
   async function handleResult(result) {
     metadata.saved_result = result;
     if (result.proposal_version) {await show(result.proposal_version); pending = null; announce('私人提案已准备，尚未批准或发布。');}
-    else {pending = null; get('proposal-status').textContent = result.reused ? '已复用私人整理结果 · 不新增模型调用' : '整理判断已保存 · 暂不发布'; get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;}
+    else {pending = null; get('proposal-status').textContent = result.reused ? '已复用私人整理结果 · 不新增模型调用' : '整理判断已保存 · 暂不发布'; get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料或处理冲突，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;
+      if (result.existing_article && !metadata.latest) {const link = node('a', '查看已有知识：' + result.existing_article.title); link.href = 'https://www.yuechuanhou.com/embodied-ai-atlas/?page=' + encodeURIComponent(result.existing_article.id); link.target = '_blank'; link.rel = 'noopener noreferrer'; get('proposal-content').append(link);}}
   }
   async function generate() {
     if (working || pending || !metadata) return;

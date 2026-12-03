@@ -15,6 +15,75 @@ from agent.revisions import CONTRACT_FILES, canonical_bytes, contract_digest
 PREFIX = 'Atlas-Publication: '
 FIELDS = {'schema_version', 'operation', 'base_commit', 'contract_digest',
           'article_id', 'path', 'before_sha256', 'after_sha256'}
+NEW_FIELDS = {'schema_version', 'operation', 'base_commit', 'contract_digest', 'article_id', 'files'}
+
+
+def validate_new_article(root, base, head, receipt, source, source_base, synchronized):
+    article_id, files = receipt['article_id'], receipt['files']
+    require(isinstance(article_id, str) and re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', article_id) and
+            len(article_id) <= 64 and article_id != 'home', 'Invalid new article identity')
+    require(isinstance(files, list) and 3 <= len(files) <= 5, 'Invalid new article file set')
+    names = [f['path'] for f in files]
+    markdown_path = 'content/' + article_id + '.md'
+    allowed = {markdown_path, 'content/manifest.json', 'content/anchors.json', 'content/topics.json', 'content/architecture.json'}
+    require(len(names) == len(set(names)) and set(names) <= allowed and
+            {markdown_path, 'content/manifest.json', 'content/anchors.json'} <= set(names), 'Unexpected new article paths')
+    require(set(git(root, 'diff', '--name-only', '-z', base, head).decode().split('\0')[:-1]) == set(names), 'Unexpected file changes')
+    if synchronized:
+        require(set(git(root, 'diff', '--name-only', '-z', source_base, source).decode().split('\0')[:-1]) == set(names), 'Original paths changed')
+        for name in names:
+            for earlier, later in ((source_base, base), (source, head)):
+                require(git(root, 'ls-tree', earlier, '--', name) == git(root, 'ls-tree', later, '--', name), 'Synchronized file differs')
+    changes = []
+    for file in files:
+        require(set(file) == {'path', 'before_sha256', 'after_sha256'}, 'Unexpected receipt file field')
+        name = file['path']
+        before = (root / name).read_bytes() if (root / name).exists() else None
+        require((before is None) == (name == markdown_path), 'Only the new article may be created')
+        require((hashlib.sha256(before).hexdigest() if before is not None else None) == file['before_sha256'], 'Before-image changed')
+        require(git(root, 'ls-tree', head, '--', name).decode().startswith('100644 blob '), 'Expected regular content file')
+        after = git(root, 'show', head + ':' + name)
+        require(0 < len(after) <= (60_000 if name == markdown_path else 180_000) and
+                hashlib.sha256(after).hexdigest() == file['after_sha256'], 'After-image changed')
+        changes.append({'path': name, 'before_sha256': file['before_sha256'], 'after_utf8': after.decode('utf-8')})
+    changed = {f['path']: f['after_utf8'] for f in changes}
+    before = {name: json.loads((root / ('content/' + name + '.json')).read_text(encoding='utf-8'))
+              for name in ('manifest', 'topics', 'anchors', 'architecture')}
+    after = {name: json.loads(changed['content/' + name + '.json']) if 'content/' + name + '.json' in changed else value
+             for name, value in before.items()}
+    old, new = before['manifest'], after['manifest']
+    require({k:v for k,v in old.items() if k != 'pages'} == {k:v for k,v in new.items() if k != 'pages'} and
+            new['pages'][:-1] == old['pages'] and len(new['pages']) == len(old['pages']) + 1, 'Only one article registration may be appended')
+    page = new['pages'][-1]
+    require(set(page) == {'id','file','title','summary','section','primary_domain','tags','related','maturity','kind'} and
+            page['id'] == article_id and page['file'] == article_id + '.md' and page['primary_domain'] == page['section'] and
+            any(s['id'] == page['primary_domain'] and not s.get('auxiliary') for s in old['sections']) and
+            page['related'] == [] and page['kind'] == 'concept' and page['maturity'] == '已整理', 'Invalid article registration')
+    require(changed[markdown_path].startswith('# ' + page['title'] + '\n\n'), 'Article title mismatch')
+    require(after['anchors'][:len(before['anchors'])] == before['anchors'] and len(after['anchors']) > len(before['anchors']), 'Existing anchors changed')
+    for anchor in after['anchors'][len(before['anchors']):]:
+        require(set(anchor) == {'article','heading','id','aliases'} and anchor['article'] == article_id and anchor['aliases'] == [], 'Foreign anchor change')
+    old, new = before['topics'], after['topics']
+    require({k:v for k,v in old.items() if k != 'relations'} == {k:v for k,v in new.items() if k != 'relations'} and
+            new['relations'][:len(old['relations'])] == old['relations'] and len(new['relations']) <= len(old['relations']) + 4, 'Existing topics or relations changed')
+    for edge in new['relations'][len(old['relations']):]:
+        require(set(edge) == {'from','type','to','reason'} and edge['from'] == article_id and
+                isinstance(edge['reason'], str) and 0 < len(edge['reason']) <= 500, 'Invalid new article relation')
+    def containers(value):
+        return ([t for s in value['lifecycle'] for t in s['topics']] +
+                [s for l in value['loops'] for s in l['steps']] + value['contexts'])
+    count = 0
+    for old, new in zip(containers(before['architecture']), containers(after['architecture'])):
+        refs, previous = new['articles'], old['articles']
+        require(refs[:len(previous)] == previous and len(refs) <= len(previous) + 1, 'Existing navigation changed')
+        for ref in refs[len(previous):]:
+            require(set(ref) == {'article','reason'} and ref['article'] == article_id and
+                    isinstance(ref['reason'], str) and 0 < len(ref['reason']) <= 500, 'Foreign navigation reference')
+            count += 1
+    require(count <= 6, 'Too many view references')
+    # Shared gate additionally freezes every architecture definition, checks all
+    # identities/links, and builds and renders the complete resulting website.
+    return validate_content_changes(changes, root=root)
 
 
 def git(root, *args):
@@ -41,8 +110,9 @@ def validate_publication(*, root, base, head):
     require(message.startswith('Atlas knowledge update\n\n' + PREFIX), 'Missing public publication receipt')
     encoded = message[len('Atlas knowledge update\n\n' + PREFIX):]
     receipt = json.loads(encoded)
-    require(isinstance(receipt, dict) and set(receipt) == FIELDS and type(receipt['schema_version']) is int and
-            receipt['schema_version'] == 1 and receipt['operation'] == 'extend_article', 'Unsupported public receipt')
+    require(isinstance(receipt, dict) and type(receipt.get('schema_version')) is int and
+            ((set(receipt) == FIELDS and receipt['schema_version'] == 1 and receipt['operation'] == 'extend_article') or
+             (set(receipt) == NEW_FIELDS and receipt['schema_version'] == 2 and receipt['operation'] == 'new_article')), 'Unsupported public receipt')
     require(encoded.encode() == canonical_bytes(receipt), 'Receipt must be canonical')
     require(receipt['base_commit'] == source_base, 'Original receipt base changed')
     if synchronized:
@@ -53,6 +123,8 @@ def validate_publication(*, root, base, head):
         require(receipt['contract_digest'] == hashlib.sha256(canonical_bytes(old_rules)).hexdigest(), 'Original contract changed')
     else:
         require(receipt['contract_digest'] == contract_digest(root), 'Base or contract changed')
+    if receipt['operation'] == 'new_article':
+        return validate_new_article(root, base, head, receipt, source, source_base, synchronized)
     for key in ('before_sha256', 'after_sha256'):
         require(isinstance(receipt[key], str) and re.fullmatch(r'[a-f0-9]{64}', receipt[key]), 'Invalid content digest')
     name = receipt['path']

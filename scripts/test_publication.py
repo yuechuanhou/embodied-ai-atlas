@@ -61,6 +61,63 @@ class PublicPublicationTests(unittest.TestCase):
         self.assertEqual(result['articles'], len(manifest['pages']))
         self.assertGreaterEqual(result['topics'], len(topics['topics']))
 
+    def commit_new_article(self, mutate=None):
+        files = {name: json.loads((self.root / ('content/' + name + '.json')).read_text(encoding='utf-8'))
+                 for name in ('manifest','topics','anchors','architecture')}
+        article_id = 'synthetic-independent-mechanism'
+        domain = self.article['primary_domain']
+        files['manifest']['pages'].append({'id':article_id,'file':article_id+'.md','title':'Synthetic independent mechanism',
+            'summary':'A bounded independent mechanism.','section':domain,'primary_domain':domain,'tags':[],
+            'related':[],'maturity':'已整理','kind':'concept'})
+        files['anchors'].append({'article':article_id,'heading':'Synthetic mechanism','id':'topic-section-1','aliases':[]})
+        files['topics']['relations'].append({'from':article_id,'type':'related','to':self.article['id'],'reason':'Uses a measurement interface.'})
+        files['architecture']['loops'][0]['steps'][0]['articles'].append({'article':article_id,'reason':'Provides observations.'})
+        if mutate:
+            mutate(files)
+        changes = {'content/'+article_id+'.md':'# Synthetic independent mechanism\n\n## Synthetic mechanism\n\nA bounded independent observation and its limits.\n',
+                   **{'content/'+name+'.json':json.dumps(value,ensure_ascii=False,indent=2)+'\n' for name,value in files.items()}}
+        receipt = {'schema_version':2,'operation':'new_article','base_commit':self.base,'contract_digest':contract_digest(self.root),
+                   'article_id':article_id,'files':[]}
+        for name, body in changes.items():
+            target = self.root / name
+            receipt['files'].append({'path':name,'before_sha256':hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else None,
+                                     'after_sha256':hashlib.sha256(body.encode()).hexdigest()})
+            target.write_text(body,encoding='utf-8',newline='\n')
+        self.git('add','.')
+        self.git('commit','-qm','Atlas knowledge update\n\nAtlas-Publication: '+canonical_bytes(receipt).decode())
+        head = self.git('rev-parse','HEAD').strip()
+        self.git('checkout','-q','--detach',self.base)
+        return head
+
+    def test_new_article_receipt_builds_all_registrations_as_one_change(self):
+        old_count = len(json.loads((self.root/'content/manifest.json').read_text())['pages'])
+        result = validate_publication(root=self.root,base=self.base,head=self.commit_new_article())
+        self.assertEqual(result['articles'],old_count+1)
+
+    def test_new_article_cannot_rewrite_existing_metadata_or_extend_an_unrelated_view(self):
+        def change_domain(f):
+            f['manifest']['sections'][0]['name'] = 'Unauthorized taxonomy'
+        def move_topic(f):
+            f['topics']['topics'][0]['article'] = 'synthetic-independent-mechanism'
+        def unrelated_ref(f):
+            f['architecture']['lifecycle'][0]['topics'][0]['articles'].append('sensors-and-estimation')
+        def overwrite_page(f):
+            f['manifest']['pages'][0]['title'] = 'Unapproved title'
+        for mutate in (change_domain,move_topic,unrelated_ref,overwrite_page):
+            with self.subTest(mutation=mutate.__name__):
+                with self.assertRaises(ValueError):
+                    validate_publication(root=self.root,base=self.base,head=self.commit_new_article(mutate))
+
+    def test_new_article_synchronization_preserves_the_exact_multifile_change(self):
+        head = self.commit_new_article()
+        self.git('commit','--allow-empty','-qm','Independent engineering change')
+        base = self.git('rev-parse','HEAD').strip()
+        self.git('checkout','-q','--detach',head)
+        self.git('merge','--no-ff','-qm','Synchronize current main',base)
+        synced = self.git('rev-parse','HEAD').strip()
+        self.git('checkout','-q','--detach',base)
+        self.assertGreater(validate_publication(root=self.root,base=base,head=synced)['articles'],0)
+
     def test_sync_keeps_original_receipt_and_validates_the_current_tree(self):
         head = self.commit()
         self.git('commit', '--allow-empty', '-qm', 'Website maintenance')

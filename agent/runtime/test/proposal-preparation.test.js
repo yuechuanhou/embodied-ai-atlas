@@ -45,7 +45,7 @@ test('a real Worker prepares private exact append-only v1 envelopes compatible w
   const request = h.world.modelCalls[0].request;
   assert.equal(request.max_tokens, 4096);
   assert(!request.system.includes('Teach for systematic understanding'));
-  assert(request.system.includes('CONTENT_STYLE_GUIDE.md')); assert(request.system.includes('本次叙事')); assert(!request.system.includes('部署与模块边界')); assert(Buffer.byteLength(request.system) < 14000);
+  assert(request.system.includes('CONTENT_STYLE_GUIDE.md')); assert(request.system.includes('本次叙事')); assert(!request.system.includes('部署与模块边界')); assert(Buffer.byteLength(request.system) < 24000);
   const input = JSON.parse(request.messages[0].content); assert.equal(input.target_article.markdown, h.article.markdown);
   assert.equal(input.evidence.fetched_by_agent, false); assert.equal(input.evidence.verification, 'owner_attested');
   assert.equal((await h.db.prepare('SELECT draft_markdown FROM knowledge_candidates WHERE id=?').bind(h.candidateId).first()).draft_markdown, 'A synthetic bounded observation.');
@@ -175,7 +175,7 @@ test('ready candidates without existing articles stop before billing, while the 
   assert.equal((await bounded.generate()).status, 200);
   const request = bounded.world.modelCalls[0].request;
   assert.equal(request.store, false); assert.equal(request.text.format.name, 'atlas_private_proposal');
-  assert.deepEqual(request.text.format.schema.properties.decision.enum, ['extend', 'duplicate', 'needs_review']);
+  assert.deepEqual(request.text.format.schema.properties.decision.enum, ['extend', 'new_article', 'duplicate', 'needs_review']);
 });
 
 test('a learning lease prevents concurrent review or deletion and an expired lease cannot commit an obsolete proposal', async t => {
