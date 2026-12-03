@@ -1,6 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {JSDOM} from 'jsdom';
 import {zipSync,strToU8} from 'fflate';
 import {harness} from './helpers.js';
@@ -43,7 +48,7 @@ test('import is owner-only, lossless across long sections, repeatable across for
   assert.deepEqual([first.status,second.status].sort(),[200,201]);
   assert.equal(first.data.session_id,second.data.session_id);
   const id=first.data.session_id, session=(await h.request('/api/sessions/'+id)).data;
-  assert.equal(session.messages.length,0);assert.equal(session.candidates.length,2);
+  assert.equal(session.messages.length,0);assert.equal(session.candidates.length,3);
   assert.equal(session.candidates.map(c=>JSON.parse(c.placement_json).document_source.text).join(''),input.text);
   for(const c of session.candidates)assert(c.draft_markdown.length<=12000);
   assert.equal(documentParts('a'.repeat(11999)+'😀b').join(''),'a'.repeat(11999)+'😀b');
@@ -71,3 +76,50 @@ test('imported document material enters the same immutable proposal preparation 
   const proposal=(await h.request('/api/proposals/'+c.id+'?version=1')).data.proposal;
   assert.equal(proposal.file_changes.length,1);assert(!proposal.file_changes[0].after_utf8.includes('private-source-name'));
 });
+
+test('Chrome uploads a PDF through the deployed client and its authenticated parser under the real CSP',
+  {skip:process.platform !== 'linux' || !process.env.GITHUB_ACTIONS},async t=>{
+    const h=await harness();t.after(h.dispose);await h.sync();
+    const pdf=Buffer.from(pdfFixture('BT /F1 12 Tf 10 100 Td (Synthetic encoder note) Tj ET')).toString('base64');
+    let finish;
+    const result=new Promise(resolve=>{finish=resolve;});
+    // A test-only nonce script selects a synthetic file using the ordinary UI.
+    // The workbench and worker resources, CSP and application API come from the build.
+    const driver=`(async()=>{
+      const get=id=>document.getElementById(id);
+      async function until(f){for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,40));}
+        throw Error(get('import-error')?.textContent || get('candidate-error')?.textContent || 'UI timed out');}
+      try{
+        await until(()=>!get('open-import').disabled);get('open-import').click();
+        const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob('${pdf}'),c=>c.charCodeAt(0))],'fixture.pdf'));
+        get('import-file').files=transfer.files;get('import-file').dispatchEvent(new Event('change'));
+        await until(()=>!get('import-submit').disabled);
+        if(!get('import-text').value.includes('Synthetic encoder note'))throw Error('wrong PDF preview');
+        get('import-submit').click();await until(()=>get('candidate-dialog').open && get('candidate-body').value.includes('Synthetic encoder note'));
+        await fetch('/result',{method:'POST',body:'passed'});
+      }catch(e){await fetch('/result',{method:'POST',body:e.message});}
+    })();`;
+    const server=createServer(async(req,res)=>{
+      try {
+        let bytes='';for await(const chunk of req)bytes+=chunk;
+        if(req.url==='/result'){res.end();finish(bytes);return;}
+        const response=await h.request(req.url,{method:req.method,...(bytes?{body:JSON.parse(bytes)}:{})});
+        const headers=Object.fromEntries(response.headers); delete headers['content-length'];delete headers['content-encoding'];
+        let body=typeof response.data==='string'?response.data:JSON.stringify(response.data);
+        if(req.url==='/'){
+          const nonce=headers['content-security-policy'].match(/'nonce-([^']+)'/)[1];
+          body=body.replace('</body>','<script nonce="'+nonce+'">'+driver+'</script></body>');
+        }
+        res.writeHead(response.status,headers);res.end(body);
+      }catch(error){res.writeHead(500);res.end();finish(String(error));}
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const profile=await mkdtemp(path.join(tmpdir(),'orbit-fixture-'));
+    const browser=spawn('google-chrome',['--headless=new','--no-first-run','--disable-background-networking','--disable-extensions',
+      '--user-data-dir='+profile,'http://127.0.0.1:'+server.address().port+'/'],{stdio:'ignore'});
+    const exited=new Promise(resolve=>{browser.on('close',code=>{finish('Chrome exited '+code);resolve();});});
+    browser.on('error',error=>finish(error.message));
+    const timer=setTimeout(()=>finish('Chrome fixture timed out'),30000);
+    try{assert.equal(await result,'passed');}
+    finally{clearTimeout(timer);browser.kill();await exited;server.closeAllConnections();server.close();await rm(profile,{force:true,recursive:true,maxRetries:3});}
+  });
