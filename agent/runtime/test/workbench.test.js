@@ -12,6 +12,7 @@ import {publicationFixture} from './publication-helpers.js';
 test('new-article preview includes every file and publishes from the existing single confirmation', async t => {
   const h = await publicationFixture(t, {}, {simple:true,releaseScope:'merge_and_deploy',newArticle:true});
   const ui = await open(t,h), d = ui.d;
+  assert.equal(d.querySelector('[data-proposal-candidate]').hidden,false);
   d.querySelector('[data-proposal-candidate]').click();
   await until(() => !d.getElementById('proposal-close').disabled &&
     [...d.querySelectorAll('.publication-review button')].some(x=>x.textContent.includes('确认公开并发布')));

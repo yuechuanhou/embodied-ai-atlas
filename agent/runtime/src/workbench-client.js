@@ -99,7 +99,7 @@ function candidates(items) {
     const actions = node('div', '', 'candidate-actions'), review = node('button', '审阅整理'); review.type = 'button'; review.dataset.candidateId = candidate.id;
     review.onclick = () => candidateEditor.open(candidate.id, review);
     const download = node('a', '导出 Markdown'); download.href = '/api/candidates/' + candidate.id + '/export?version=' + candidate.version; download.download = '';
-    const canPrepare = !view.organization?.blocks_proposal && !!view.article;
+    const canPrepare = !view.organization?.blocks_proposal && !!view.domain;
     const proposal = node('button', candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? '查看成稿' : '整理成稿'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
     proposal.hidden = !canPrepare;
     proposal.onclick = () => candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? proposalEditor.open(candidate, proposal) : candidateEditor.open(candidate.id, proposal);
