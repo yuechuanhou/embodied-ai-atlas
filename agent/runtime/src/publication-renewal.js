@@ -24,7 +24,7 @@ export async function reviewRenewal(db, owner, row, detail, snapshot, config, ap
   next.patch_digest = await sha256(canonical(next));
   const fresh = await publicProjection({...detail, proposal: next}, snapshot);
   const previous = row.input.public;
-  requireValue(fresh.title === previous.title && fresh.body === previous.body && canonical(fresh.file) === canonical(previous.file),
+  requireValue(fresh.title === previous.title && fresh.body === previous.body && canonical(fresh.files || [fresh.file]) === canonical(previous.files || [previous.file]),
     409, 'publication_scope_changed');
   const target = {...fresh, branch: previous.branch, commit_message: previous.commit_message};
   delete target.public_digest;

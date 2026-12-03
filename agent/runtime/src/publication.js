@@ -2,7 +2,7 @@ import {confirmRenewal, reviewRenewal} from './publication-renewal.js';
 import {ApiError, canonical, epoch, exactKeys, json, readJSONRequest, requireValue, sha256, uid} from './common.js';
 import {proposalDetail} from './proposal-preparation.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
-import {publicProjection} from './publication-projection.js';
+import {publicProjection, publicationFiles} from './publication-projection.js';
 import {selectedMaterial} from './candidate-selection.js';
 import {createPublicationGitHub, publicationConfiguration} from './publication-github.js';
 
@@ -29,16 +29,29 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     requireValue(saved, 409, 'publication_task_changed'); return parse(saved);
   }
   async function allowed(env, owner, proposal, row, c) {
-    const {detail} = await context(env, owner, proposal.proposal_id, proposal.proposal_version, false);
-    requireValue(!detail.stale && detail.proposal.patch_digest === row.input.patch_digest &&
+    const review = JSON.parse(proposal.publication.review_note), now = epoch();
+    // The proposal was integrity-checked at entry and versions are immutable.
+    // Recheck every mutable prerequisite in one query before each remote write,
+    // rather than rereading the complete snapshot and proposal for each blob.
+    const approval = await env.DB.prepare(`SELECT a.*,j.version AS job_version,j.status AS job_status,
+      (EXISTS(SELECT 1 FROM proposal_versions p WHERE p.proposal_id=? AND p.owner_id=? AND p.proposal_version=? AND p.patch_digest=?)
+       AND NOT EXISTS(SELECT 1 FROM proposal_versions p WHERE p.proposal_id=? AND p.owner_id=? AND p.proposal_version>?)
+       AND EXISTS(SELECT 1 FROM knowledge_candidates k WHERE k.id=? AND k.owner_id=? AND k.version=? AND k.status='ready')
+       AND EXISTS(SELECT 1 FROM runtime_sync s WHERE s.id=1 AND s.repo_head=? AND s.published_revision=? AND s.checked_at>=? AND s.error_code IS NULL AND s.lock_token IS NULL)
+       AND EXISTS(SELECT 1 FROM knowledge_snapshots s WHERE s.status='active' AND s.revision=? AND s.contract_digest=?)) AS basis_current
+      FROM jobs j LEFT JOIN approvals a ON a.id=j.approval_id AND a.owner_id=j.owner_id
+      WHERE j.id=? AND j.owner_id=? AND j.approval_id=?`)
+      .bind(proposal.proposal_id, owner, proposal.proposal_version, proposal.patch_digest,
+        proposal.proposal_id, owner, proposal.proposal_version, review.candidate_id, owner, review.candidate_version,
+        proposal.base_commit, proposal.base_commit, now - 60, proposal.base_commit, proposal.contract_digest,
+        row.id, owner, row.approval_id).first();
+    requireValue(approval?.basis_current === 1 && proposal.patch_digest === row.input.patch_digest &&
       row.input.configuration_digest === await sha256(canonical(c)), 409, 'publication_basis_changed');
-    const approval = await env.DB.prepare('SELECT * FROM approvals WHERE id=? AND owner_id=?').bind(row.approval_id, owner).first();
     requireValue(approval && approval.revoked_at === null && approval.created_at <= epoch() && approval.expires_at > epoch() &&
       approval.proposal_id === proposal.proposal_id && approval.proposal_version === proposal.proposal_version &&
       approval.patch_digest === proposal.patch_digest && approval.base_commit === proposal.base_commit &&
       approval.contract_digest === proposal.contract_digest && approval.release_scope === proposal.publication.release_scope && approval.release_scope === (row.input.release_scope || 'open_pr'), 409, 'publication_approval_expired');
-    const current = await env.DB.prepare('SELECT version,status FROM jobs WHERE id=? AND owner_id=?').bind(row.id, owner).first();
-    requireValue(current?.version === row.version && current.status === 'running', 409, 'publication_task_changed');
+    requireValue(approval.job_version === row.version && approval.job_status === 'running', 409, 'publication_task_changed');
   }
   async function execute(env, c, owner, proposal, initial) {
     let row = initial;
@@ -64,7 +77,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       }
       if (row.result.phase === 'branch_created') {
         requireValue(await api.branch(p.branch) === p.base_commit, 409, 'publication_head_changed');
-        await write('commit', 'commit_created', () => api.commit(p, row.result.before_blob_sha));
+        await write('commit', 'commit_created', () => api.commit(p, row.result.before_blob_sha, () => allowed(env, owner, proposal, row, c)));
       }
       if (row.result.phase === 'commit_created') {
         requireValue(await api.branch(p.branch) === row.result.head, 409, 'publication_head_changed');
@@ -96,6 +109,10 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     }
     const target = snapshot.articles.find(a => 'content/' + a.file === row.input.public.file.path);
     requireValue(target?.content_digest === row.input.public.file.after_sha256, 409, 'publication_index_mismatch');
+    for (const file of publicationFiles(row.input.public).filter(f => f.path.endsWith('.json'))) {
+      const actual = snapshot.proposal_context?.[file.path];
+      requireValue(typeof actual === 'string' && await sha256(actual) === file.after_sha256, 409, 'publication_index_mismatch');
+    }
     row = await save(env.DB, row, {...row.result, phase: 'indexed', published_revision: snapshot.revision}, {status: 'succeeded', milestone: 'indexed'});
     return {row, state: 'published'};
   }
@@ -245,7 +262,8 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     }
     row = await rowFor(env.DB, owner, proposal);
     await execute(env, c, owner, proposal, row);
-    return read(env, owner, id, body.version);
+    // Polling/cron will check CI; avoid repeating all GitHub reads in the write request.
+    return read(env, owner, id, body.version, {refreshRemote: !preview.files});
   }
   async function scheduled(env) {
     const c = publicationConfiguration(env); if (!c) return;

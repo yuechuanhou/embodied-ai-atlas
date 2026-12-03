@@ -9,6 +9,24 @@ import {readerURL, readingContext} from '../src/reading-view.js';
 import {validationFixture} from './validation-helpers.js';
 import {publicationFixture} from './publication-helpers.js';
 
+test('new-article preview includes every file and publishes from the existing single confirmation', async t => {
+  const h = await publicationFixture(t, {}, {simple:true,releaseScope:'merge_and_deploy',newArticle:true});
+  const ui = await open(t,h), d = ui.d;
+  assert.equal(d.querySelector('[data-proposal-candidate]').hidden,false);
+  d.querySelector('[data-proposal-candidate]').click();
+  await until(() => !d.getElementById('proposal-close').disabled &&
+    [...d.querySelectorAll('.publication-review button')].some(x=>x.textContent.includes('确认公开并发布')));
+  assert(d.getElementById('proposal-content').textContent.includes('新建独立文章'));
+  for (const file of h.preview.preview.files) assert(d.getElementById('proposal-content').textContent.includes(file.path));
+  assert.equal(h.world.publication.writes.length,0);
+  [...d.querySelectorAll('.publication-review button')].find(x=>x.textContent.includes('确认公开并发布')).click();
+  await until(() => d.querySelector('.publication-status')?.textContent.includes('CI 检查中'));
+  assert.equal(h.world.publication.writes.filter(w=>w.path==='/git/commits').length,1);
+  assert.equal(h.world.publication.writes.filter(w=>w.path==='/pulls').length,1);
+  assert.equal(h.world.modelCalls.length,1);
+  assert.deepEqual(ui.errors,[]);
+});
+
 test('an explicit version-bound button confirms public review once, creates one test PR and restores CI without rebilling', async t => {
   const h = await publicationFixture(t);
   let release, sends = 0; const gate = new Promise(resolve => {release = resolve;});

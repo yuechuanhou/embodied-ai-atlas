@@ -1,6 +1,6 @@
 import {importPKCS8, SignJWT} from 'jose';
 import {ApiError, canonical, epoch, exactKeys, hex40, record, readText, requireValue, sha256} from './common.js';
-import {PUBLIC_REPOSITORY, REQUIRED_PUBLIC_CHECKS} from './publication-projection.js';
+import {PUBLIC_REPOSITORY, REQUIRED_PUBLIC_CHECKS, publicationFiles} from './publication-projection.js';
 
 // Publication recovery requires PR.merge_commit_sha, removed in API 2026-03-10.
 // Keep this supported schema until recovery has another verified merge identifier.
@@ -55,22 +55,36 @@ export function createPublicationGitHub(fetchImpl = fetch) {
   return {
     async connect(env, c) {
       const api = await client(env, c);
+      // Commit-addressed objects are immutable. Reuse their verification only
+      // within this connection; live refs, PR state and CI are always reread.
+      const verifiedHeads = new Set();
       async function branch(name) {const r = await api('/git/ref/heads/' + name, 'GET', undefined, true); return r?.object?.sha || null;}
       async function verifyHead(p, head) {
         requireValue(hex40(head) && head !== p.base_commit, 409, 'publication_head_mismatch');
+        const key = canonical({head, base: p.base_commit, parent: p.sync_parent || null, message: p.commit_message,
+          files: publicationFiles(p).map(({path,before_sha256,after_sha256}) => ({path,before_sha256,after_sha256}))});
+        if (verifiedHeads.has(key)) return;
         const commit = await api('/commits/' + head);
         if (p.sync_parent) {
           requireValue(commit.sha === head && commit.parents?.length === 2 && commit.parents[0].sha === p.sync_parent &&
             commit.parents[1].sha === p.base_commit, 409, 'publication_head_mismatch');
           const delta = await api('/compare/' + p.base_commit + '...' + head);
-          requireValue(delta.files?.length === 1 && delta.files[0].filename === p.file.path && delta.files[0].status === 'modified',
+          requireValue(exactChanges(delta.files, p),
             409, 'publication_head_mismatch');
         } else requireValue(commit.sha === head && commit.parents?.length === 1 && commit.parents[0].sha === p.base_commit &&
-          commit.commit?.message === p.commit_message && Array.isArray(commit.files) && commit.files.length === 1 &&
-          commit.files[0].filename === p.file.path && commit.files[0].status === 'modified', 409, 'publication_head_mismatch');
-        const file = await api('/contents/' + p.file.path + '?ref=' + head);
-        requireValue(file.type === 'file' && file.path === p.file.path && file.encoding === 'base64' && typeof file.content === 'string' &&
-          await sha256(decode(file.content)) === p.file.after_sha256, 409, 'publication_head_mismatch');
+          commit.commit?.message === p.commit_message && exactChanges(commit.files, p), 409, 'publication_head_mismatch');
+        for (const expected of publicationFiles(p)) await verifyFile(expected, head, 'publication_head_mismatch');
+        verifiedHeads.add(key);
+      }
+      function exactChanges(files, p) {
+        const expected = publicationFiles(p);
+        return Array.isArray(files) && files.length === expected.length && new Set(files.map(f => f.filename)).size === files.length &&
+          expected.every(e => files.some(f => f.filename === e.path && f.status === (e.before_sha256 === null ? 'added' : 'modified')));
+      }
+      async function verifyFile(expected, revision, code) {
+        const file = await api('/contents/' + expected.path + '?ref=' + revision);
+        requireValue(file.type === 'file' && file.path === expected.path && file.encoding === 'base64' && typeof file.content === 'string' &&
+          await sha256(decode(file.content)) === expected.after_sha256, 409, code);
       }
       function verifyPR(pr, p, head) {
         requireValue(Number.isSafeInteger(pr.number) && pr.number > 0 && pr.head?.sha === head && pr.head.ref === p.branch &&
@@ -92,9 +106,7 @@ export function createPublicationGitHub(fetchImpl = fetch) {
         requireValue(head.sha === saved.head && hex40(head.tree?.sha) && commit.tree?.sha === head.tree.sha,
           409, 'publication_merge_tree_mismatch');
         await verifyHead(p, saved.head);
-        const file = await api('/contents/' + p.file.path + '?ref=' + pr.merge_commit_sha);
-        requireValue(file.type === 'file' && file.path === p.file.path && file.encoding === 'base64' && typeof file.content === 'string' &&
-          await sha256(decode(file.content)) === p.file.after_sha256, 409, 'publication_merge_content_mismatch');
+        for (const file of publicationFiles(p)) await verifyFile(file, pr.merge_commit_sha, 'publication_merge_content_mismatch');
         return pr.merge_commit_sha;
       }
       return {
@@ -108,6 +120,17 @@ export function createPublicationGitHub(fetchImpl = fetch) {
             comparison.merge_base_commit?.sha === mergedRevision;
         },
         async before(p) {
+          if (p.files) {
+            for (const expected of p.files) {
+              const file = await api('/contents/' + expected.path + '?ref=' + p.base_commit, 'GET', undefined, true);
+              if (expected.before_sha256 === null) requireValue(file === null, 409, 'publication_before_changed');
+              else requireValue(file?.type === 'file' && file.path === expected.path && file.encoding === 'base64' && typeof file.content === 'string' &&
+                await sha256(decode(file.content)) === expected.before_sha256, 409, 'publication_before_changed');
+            }
+            const commit = await api('/git/commits/' + p.base_commit);
+            requireValue(commit.sha === p.base_commit && hex40(commit.tree?.sha), 409, 'publication_before_changed');
+            return commit.tree.sha;
+          }
           const file = await api('/contents/' + p.file.path + '?ref=' + p.base_commit);
           requireValue(file.type === 'file' && file.path === p.file.path && hex40(file.sha) && file.encoding === 'base64' &&
             typeof file.content === 'string' && await sha256(decode(file.content)) === p.file.before_sha256, 409, 'publication_before_changed');
@@ -115,7 +138,28 @@ export function createPublicationGitHub(fetchImpl = fetch) {
         },
         async createBranch(p) {const r = await api('/git/refs', 'POST', {ref: 'refs/heads/' + p.branch, sha: p.base_commit});
           requireValue(r.ref === 'refs/heads/' + p.branch && r.object?.sha === p.base_commit, 503, 'publication_outcome_unknown');},
-        async commit(p, beforeSha) {
+        async commit(p, beforeSha, guard) {
+          if (p.files) {
+            const tree = [];
+            for (const file of p.files) {
+              if (guard) await guard();
+              const blob = await api('/git/blobs', 'POST', {content: encode(file.after_utf8), encoding: 'base64'});
+              requireValue(hex40(blob.sha), 503, 'publication_outcome_unknown');
+              tree.push({path: file.path, mode: '100644', type: 'blob', sha: blob.sha});
+            }
+            if (guard) await guard();
+            const createdTree = await api('/git/trees', 'POST', {base_tree: beforeSha, tree});
+            requireValue(hex40(createdTree.sha), 503, 'publication_outcome_unknown');
+            if (guard) await guard();
+            const commit = await api('/git/commits', 'POST', {message: p.commit_message, tree: createdTree.sha, parents: [p.base_commit]});
+            requireValue(hex40(commit.sha), 503, 'publication_outcome_unknown');
+            await verifyHead(p, commit.sha);
+            if (guard) await guard();
+            requireValue(await this.main() === p.base_commit && await branch(p.branch) === p.base_commit, 409, 'publication_basis_changed');
+            const moved = await api('/git/refs/heads/' + p.branch, 'PATCH', {sha: commit.sha, force: false});
+            requireValue(moved.object?.sha === commit.sha, 503, 'publication_outcome_unknown');
+            return commit.sha;
+          }
           const r = await api('/contents/' + p.file.path, 'PUT', {branch: p.branch, sha: beforeSha, content: encode(p.file.after_utf8), message: p.commit_message});
           requireValue(hex40(r.commit?.sha), 503, 'publication_outcome_unknown'); await verifyHead(p, r.commit.sha); return r.commit.sha;
         },

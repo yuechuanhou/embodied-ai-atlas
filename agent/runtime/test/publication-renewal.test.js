@@ -10,8 +10,8 @@ async function expire(h) {
 const confirm = (h, review, action = 'renew') => h.request(h.path + '/' + action, {method: 'POST',
   body: {...review.binding, digest: review.renewal.digest, confirmed: true}});
 
-for (const moved of [false, true]) test('renew the same PR after expiration, advanced main: ' + moved, async t => {
-  const h = await publicationFixture(t, {}, {releaseScope: 'merge_and_deploy', simple: true});
+for (const newArticle of [false, true]) for (const moved of [false, true]) test('renew the same PR after expiration, new article: ' + newArticle + ', advanced main: ' + moved, async t => {
+  const h = await publicationFixture(t, {}, {releaseScope: 'merge_and_deploy', simple: true, newArticle});
   const initial = await h.start();
   await expire(h);
   if (moved) {

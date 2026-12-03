@@ -23,7 +23,7 @@ export async function harness(bindings = {}, configureMock = null) {
   const buildManifest = JSON.parse(await readFile(path.join(ROOT, 'dist/knowledge-manifest.json'), 'utf8'));
   const initial = JSON.parse(await readFile(path.join(ROOT, 'dist', buildManifest.index_path), 'utf8'));
   const world = {snapshot: {...initial, revision: 'a'.repeat(40)}, main: 'a'.repeat(40), failed: false,
-    deployment: 'success', modelCalls: [], modelReads: [], modelResponse: null, modelFail: false, modelStop: 'end_turn', mismatch: false};
+    deployment: 'success', modelCalls: [], modelReads: [], modelResponse: null, modelFail: false, modelStop: 'end_turn', mismatch: false, httpCalls: 0};
   function artifact() {
     const body = JSON.stringify(world.snapshot), digest = hash(body);
     return {body, manifest: JSON.stringify({schema_version: 1, revision: world.snapshot.revision,
@@ -31,20 +31,24 @@ export async function harness(bindings = {}, configureMock = null) {
       index_sha256: digest, articles: world.snapshot.articles.length, topics: world.snapshot.topics.length})};
   }
   const mock = createFetchMock(); mock.disableNetConnect();
-  mock.get(ISSUER).intercept({method: 'GET', path: '/cdn-cgi/access/certs'}).reply(200, JSON.stringify({keys: [jwk]})).persist();
+  mock.get(ISSUER).intercept({method: 'GET', path: '/cdn-cgi/access/certs'}).reply(() => {
+    world.httpCalls++; return {statusCode: 200, data: JSON.stringify({keys: [jwk]})};
+  }).persist();
   mock.get('https://api.github.com').intercept({method: 'GET', path: /^\/repos\/yuechuanhou\/embodied-ai-atlas\//}).reply(options => {
+    world.httpCalls++;
     if (world.failed) return {statusCode: 503, data: '{}'};
     const configured = world.githubRead?.(options); if (configured) return configured;
     if (options.path.includes('/branches/main')) return {statusCode: 200, data: JSON.stringify({commit: {sha: world.main}})};
     if (options.path.includes('/jobs?')) return {statusCode: 200, data: JSON.stringify({jobs: [{name: 'deploy', conclusion: world.deployment}]})};
     return {statusCode: 200, data: JSON.stringify({workflow_runs: [{id: 123, head_sha: world.snapshot.revision, head_branch: 'main', path: '.github/workflows/deploy-pages.yml', event: 'push', conclusion: 'success'}]})};
   }).persist();
-  mock.get('https://www.yuechuanhou.com').intercept({method: 'GET', path: /^\/embodied-ai-atlas\//}).reply(options => ({
+  mock.get('https://www.yuechuanhou.com').intercept({method: 'GET', path: /^\/embodied-ai-atlas\//}).reply(options => {world.httpCalls++; return ({
     statusCode: world.failed ? 503 : 200,
     data: options.path.endsWith('knowledge-manifest.json') ? artifact().manifest : world.mismatch ? '{}' : artifact().body,
-  })).persist();
+  });}).persist();
   for (const [origin, endpoint] of [['https://api.openai.com', '/v1/responses'], ['https://api.anthropic.com', '/v1/messages']]) {
     mock.get(origin).intercept({method: 'POST', path: endpoint}).reply(options => {
+      world.httpCalls++;
       const call = {origin, headers: options.headers}; world.modelCalls.push(call);
       world.modelReads.push(new Response(options.body).json().then(request => {call.request = request;}));
       if (world.modelFail) return {statusCode: 503, data: '{}'};
