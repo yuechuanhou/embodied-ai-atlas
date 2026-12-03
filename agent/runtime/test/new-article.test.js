@@ -53,7 +53,7 @@ for (const changed of ['approval','candidate']) test('a changed '+changed+' stop
   const h = await automatic(t);
   h.world.publication.beforeWrite = async path => {
     if (path !== '/git/blobs') return;
-    if (changed === 'approval') await h.db.prepare('UPDATE approvals SET revoked_at=1').run();
+    if (changed === 'approval') await h.db.prepare('UPDATE approvals SET revoked_at=created_at').run();
     else await h.db.prepare('UPDATE knowledge_candidates SET version=version+1').run();
   };
   await h.start();
