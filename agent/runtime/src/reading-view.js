@@ -101,6 +101,9 @@ export function createReadingView({get, onContext, onLayout, getActive}) {
     scope();
     if (data.type === 'ask') {
       if (!input.value && !pinned) {draftScope = null; scope();}
+      if (!input.value && typeof data.selected_text==='string' && data.selected_text.trim()) {
+        input.value='「'+data.selected_text.trim().slice(0,1400)+'」\n'; draftScope=copy(reading); input.dispatchEvent(new Event('input'));
+      }
       const position = Number(data.top);
       if (Number.isFinite(position)) app.style.setProperty('--companion-top', Math.max(16, Math.min(innerHeight - 360, position + 32)) + 'px');
       if (document.documentElement.dataset.readingMode === 'off') mode('companion', true); else input.focus();

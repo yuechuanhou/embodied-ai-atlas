@@ -11,7 +11,7 @@ CONTRACT_FILES = (
     'agent/contracts/knowledge-change.schema.json', 'agent/proposals.py',
     'agent/revisions.py', 'agent/change_validation.py', 'agent/publication_gate.py',
     'agent/runtime/src/proposal-context.js',
-    'agent/runtime/src/article-placement.js',
+    'agent/runtime/src/article-placement.js', 'agent/runtime/src/conflicts.js',
     'agent/contracts/article-body-policy.json', 'agent/article_body.py',
     'agent/runtime/src/article-body.js',
     'agent/runtime/src/candidate-selection.js',

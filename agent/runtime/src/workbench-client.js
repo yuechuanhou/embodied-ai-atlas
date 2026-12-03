@@ -63,8 +63,44 @@ function appendMessage(message, optimistic = false) {
     }
     el.append(group);
   }
+  const meta=JSON.parse(message.metadata_json || '{}');
+  if (meta.conflict) {
+    const c=meta.conflict, panel=node('details','','proposal-review conflict-note');
+    panel.append(node('summary','与 Atlas 原文有分歧'),node('p',c.reason),safeLink(c.title,c.url),
+      node('blockquote',c.original),node('p','对照材料：'+c.other));
+    const verify=node('button','帮我核实'); verify.type='button';
+    verify.onclick=()=>draftVerification(c.original,c.other);
+    panel.append(verify); el.append(panel);
+  }
+  if (meta.references?.length) {
+    const group=node('div','','sources'); group.setAttribute('aria-label','本次核实引用的资料');
+    for(const ref of meta.references)group.append(safeLink(ref.title,ref.url,'source'));
+    el.append(group);
+  }
   get('messages').append(el); get('empty-state').hidden = true;
 }
+function draftVerification(original,other='') {
+  if (busy || !active) return;
+  get('verify-query').value=[original,other].filter(Boolean).join('；对照说法：').replace(/\s+/gu,' ').slice(0,1700);
+  get('verify-error').textContent=''; get('verify-dialog').showModal(); get('verify-query').focus();
+}
+let verificationRetry=null;
+get('verify-cancel').onclick=()=>get('verify-dialog').close();
+get('verify-dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+get('verify-form').onsubmit=async event=>{
+  event.preventDefault();
+  const query=get('verify-query').value.trim().replace(/\s+/gu,' '), session=active;
+  if(!session || !query || busy)return;
+  if(!verificationRetry || verificationRetry.session!==session || verificationRetry.query!==query)
+    verificationRetry={session,query,body:{request_id:crypto.randomUUID(),message:'请联网核实：'+query,reading_context:{}}};
+  busy=true; controls(); get('verify-send').disabled=true; get('verify-cancel').disabled=true; get('verify-query').readOnly=true;
+  get('verify-error').textContent='正在查找资料…';
+  try {
+    await api('/api/sessions/'+session+'/messages','POST',verificationRetry.body);
+    await load(session,true); verificationRetry=null; get('verify-dialog').close(); announce('核实结果已保存到当前对话。');
+  } catch(e) {get('verify-error').textContent=hints[e.message] || '暂未完成核实，分歧仍保留。';}
+  finally {busy=false;controls();get('verify-send').disabled=false;get('verify-cancel').disabled=false;get('verify-query').readOnly=false;}
+};
 function safeLink(text, href, cls = '') {
   try {const url = new URL(href); if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
     const link = node('a', text, cls); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -86,8 +122,8 @@ function candidates(items) {
     function row(label, value) {metadata.append(node('dt', label)); const dd = node('dd'); dd.append(typeof value === 'string' ? document.createTextNode(value) : value); metadata.append(dd); return dd;}
     const domain = row('Primary Domain', view.domain?.title || '尚未归类'); if (view.domain) domain.append(node('code', view.domain.id));
     const article = row('目标文章', view.article ? safeLink(view.article.title, view.article.url) : '尚未指定'); if (view.article) article.append(node('code', view.article.id));
-    row('Topic 归属', '尚未指定');
-    card.append(metadata);
+    const placementDetails=node('details'); placementDetails.append(node('summary','知识归属'),metadata);
+    card.append(placementDetails);
     if (view.organization) card.append(candidateAdvice(document, candidate));
     const source = JSON.parse(candidate.placement_json || '{}').document_source;
     if (source) {
@@ -437,7 +473,7 @@ window.addEventListener('resize', updatePanels);
 if (innerWidth <= 760) get('app').classList.add('history-closed'); updatePanels();
 for (const button of document.querySelectorAll('[data-prompt]')) button.onclick = () => {get('question').value = button.dataset.prompt; autosize(); get('question').focus();};
 const reading = createReadingView({get, onContext: value => {context = value;}, onLayout: updatePanels, getActive: () => active});
-const proposalEditor = createProposalEditor({get, api, announce, isBusy: () => busy || deleting || savingSession,
+const proposalEditor = createProposalEditor({get, api, announce, draftVerification, isBusy: () => busy || deleting || savingSession,
   onBusy: value => {proposalBusy = value; controls();}});
 const candidateEditor = createCandidateEditor({get, api, announce, isBusy: () => busy || deleting || savingSession || proposalBusy,
   onSaved: saved => {if (saved.session_id === active) {candidates(currentCandidates.map(c => c.id === saved.id ? saved : c)); controls();}},

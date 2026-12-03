@@ -21,7 +21,7 @@ test('Sonnet learning requests reserve a bounded JSON output budget without up-f
     assert.equal(body.output_config.effort, 'medium');
     assert.equal(body.output_config.format.type, 'json_schema');
     assert.equal(body.output_config.format.schema.additionalProperties, false);
-    assert.deepEqual(body.output_config.format.schema.required, ['answer', 'cited_source_ids', 'candidate']);
+    assert.deepEqual(body.output_config.format.schema.required, ['answer', 'cited_source_ids', 'candidate','conflict']);
     assert.equal(body.tools, undefined);
     return Response.json({stop_reason: 'end_turn', content: [{type: 'thinking', thinking: 'not persisted'},
       {type: 'text', text: JSON.stringify(value)}], usage: {input_tokens: 100, output_tokens: 50}});

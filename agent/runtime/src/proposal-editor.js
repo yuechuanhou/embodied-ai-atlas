@@ -2,7 +2,7 @@ import {renderMarkdown} from './markdown.js';
 import {createValidationPanel} from './validation-panel.js';
 import {createPublicationPanel} from './publication-panel.js';
 
-export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
+export function createProposalEditor({get, api, isBusy, onBusy, announce, draftVerification}) {
   const dialog = get('proposal-dialog');
   const validationPanel = createValidationPanel({get, api});
   let candidate = null, metadata = null, trigger = null, pending = null, working = false;
@@ -49,11 +49,13 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
     get('proposal-export').hidden = false; get('proposal-export').href = '/api/proposals/' + candidate.id + '/export?version=' + proposal.proposal_version;
     get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已更新，请查看下方发布状态' : '待校验与审阅');
     const content = get('proposal-content');
-    if (usage) content.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
-    const isNew = review.operation === 'new_article';
-    content.append(node('h3', proposal.summary), node('p', (isNew ? '新建独立文章' : '追加已有文章') + ' · ' + review.narrative_title),
+    const usageDetails=node('details'); usageDetails.append(node('summary','本次模型用量'));
+    if (usage) usageDetails.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
+    if(usage)content.append(usageDetails);
+    const isNew = review.operation === 'new_article', correcting=review.operation==='correct_article';
+    content.append(node('h3', proposal.summary), node('p', (correcting ? '局部纠错' : isNew ? '新建独立文章' : '追加已有文章') + ' · ' + review.narrative_title),
       node('p', review.reason), node('p', '归属：' + (review.primary_domain_title || review.primary_domain)),
-      node('p', isNew ? '原始私人笔记已保留；以下是拟发布的新文章。' : '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
+      node('p', correcting ? '比较下面两段，确认后发布。' : isNew ? '原始私人笔记已保留；以下是拟发布的新文章。' : '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
     if (isNew) {
       const links = node('details'); links.append(node('summary', '关联与入口（沿用现有体系）'));
       for (const edge of review.new_article.relations) links.append(node('p', '关联：' + edge.reason));
@@ -69,6 +71,12 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
           node('pre', '修改前\n' + file.before_utf8 + '\n修改后\n' + file.after_utf8, 'proposal-diff'));
         content.append(registry); continue;
       }
+      if(correcting) {
+        content.append(node('h3','原文'),node('blockquote',review.original,'proposal-addition'),node('h3','拟替换为'));
+        const revised=node('section','','message-content proposal-addition'); revised.append(renderMarkdown(review.replacement,document));
+        const full=node('details'); full.append(node('summary','完整修改后文件'),node('pre',file.after_utf8,'proposal-diff'));
+        content.append(revised,full); continue;
+      }
       content.append(node('h3', '拟新增正文'));
       const addition = node('section', '', 'message-content proposal-addition'); addition.append(renderMarkdown(file.addition, document)); content.append(addition);
       const diff = node('details'); diff.append(node('summary', isNew ? '完整差异 · 新建文章' : '完整差异 · 保留原文，仅新增'));
@@ -78,7 +86,7 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
       const after = node('details'); after.append(node('summary', '完整修改后文件'));
       after.append(node('pre', file.after_utf8, 'proposal-diff')); content.append(after);
     }
-    content.append(node('p', isNew ? '新正文和所列登记变更将一起发布；分类体系与既有知识身份保持不变。' : '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
+    if(!correcting)content.append(node('p', isNew ? '新正文和所列登记变更将一起发布；分类体系与既有知识身份保持不变。' : '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
     if (detail.validation?.enabled) await validationPanel.show(detail);
     else await publicationPanel.show(detail, content);
     get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-generate').classList.remove('send');
@@ -101,8 +109,14 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
   async function handleResult(result) {
     metadata.saved_result = result;
     if (result.proposal_version) {await show(result.proposal_version); pending = null; announce('私人提案已准备，尚未批准或发布。');}
-    else {pending = null; get('proposal-status').textContent = result.reused ? '已复用私人整理结果 · 不新增模型调用' : '整理判断已保存 · 暂不发布'; get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料或处理冲突，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;
-      if (result.existing_article && !metadata.latest) {const link = node('a', '查看已有知识：' + result.existing_article.title); link.href = 'https://www.yuechuanhou.com/embodied-ai-atlas/?page=' + encodeURIComponent(result.existing_article.id); link.target = '_blank'; link.rel = 'noopener noreferrer'; get('proposal-content').append(link);}}
+    else {clear(); pending = null; get('proposal-status').textContent = result.reused ? '已复用私人整理结果 · 不新增模型调用' : '整理判断已保存 · 暂不发布'; get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-error').textContent = (result.decision === 'duplicate' ? '已有内容覆盖该知识，未创建重复提案。' : '仍需补充材料或处理冲突，未创建提案。') + ' ' + result.reason + '\n' + result.editorial_notes;
+      if (result.conflict_review && result.decision==='needs_review') {
+        const c=result.conflict_review, panel=node('section','','proposal-review');
+        panel.append(node('h3','待核实'),node('blockquote',c.original),node('p','对照材料：'+c.material));
+        const verify=node('button','帮我核实'); verify.type='button'; verify.onclick=()=>{dialog.close(); draftVerification(c.original,c.material);};
+        panel.append(verify); get('proposal-content').append(panel);
+      }
+      if (result.existing_article) {const link = node('a', '查看已有知识：' + result.existing_article.title); link.href = 'https://www.yuechuanhou.com/embodied-ai-atlas/?page=' + encodeURIComponent(result.existing_article.id); link.target = '_blank'; link.rel = 'noopener noreferrer'; get('proposal-content').append(link);}}
   }
   async function generate() {
     if (working || pending || !metadata) return;

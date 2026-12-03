@@ -1,5 +1,6 @@
 import {marked} from 'marked';
 import {canonical, exactKeys, requireValue, sha256, text} from './common.js';
+import {correctedParagraph} from './conflicts.js';
 import {search} from './knowledge.js';
 
 export const relationTypes = ['depends_on', 'part_of', 'enables', 'compares_with', 'illustrated_by', 'related'];
@@ -25,7 +26,7 @@ export function decidePlacement(value, {snapshot, candidate, article, compared})
   // Retain compatibility with previously supported append-only model fixtures.
   // The current provider schema always requires the explicit assessment.
   if (value.assessment === undefined) {
-    requireValue(value.decision !== 'new_article' && (article || value.decision !== 'extend'), 502, 'invalid_placement_decision');
+    requireValue(!['new_article','correct'].includes(value.decision) && (article || value.decision !== 'extend'), 502, 'invalid_placement_decision');
     return {decision: value.decision, article};
   }
   const a = value.assessment, keys = Object.keys(assessmentSchema.properties);
@@ -38,7 +39,21 @@ export function decidePlacement(value, {snapshot, candidate, article, compared})
   requireValue((a.target_article_id === null || target) && (a.canonical_topic_id === null || topic) &&
     (!target || compared.some(x => x.id === target.id)) && (!topic || topic.article === target?.id), 502, 'invalid_placement_decision');
   const hold = reason => ({decision: 'needs_review', reason, article: target});
-  if (a.conflict || a.migration_required) return hold('材料涉及冲突、实质修订或知识位置迁移，已保留私人判断，暂不发布。');
+  const c = value.conflict_review;
+  if (c && !a.migration_required) {
+    if (!target || !['keep_both','keep_original','replace','narrow','unresolved'].includes(c.outcome) ||
+        !text(c.reason,2000) || !text(c.original,2000) || !target.markdown.includes(c.original) ||
+        !text(c.material,2000) || !candidate.draft_markdown.includes(c.material)) return hold('无法从原文和本次材料定位两种说法，先保留疑点。');
+    if (c.outcome === 'unresolved') return hold(c.reason);
+    if (c.outcome === 'keep_original') return {decision:'duplicate',article:target,reason:c.reason};
+    if (value.decision === 'correct' && a.same_topic && a.sufficient_material && !a.independent_topic &&
+        target.primary_domain === JSON.parse(candidate.placement_json).primary_domain &&
+        correctedParagraph(target.markdown,c.original,value.addition_markdown))
+      return {decision:'correct',article:target,reason:c.reason};
+    if (c.outcome !== 'keep_both' || value.decision !== 'extend') return hold(c.reason);
+  }
+  if (value.decision === 'correct') return hold('修订范围或依据尚未明确，原文与材料已保留。');
+  if ((a.conflict && c?.outcome !== 'keep_both') || a.migration_required) return hold('材料涉及冲突、实质修订或知识位置迁移，已保留私人判断，暂不发布。');
   if (!a.has_increment) return {decision: target ? 'duplicate' : 'needs_review', article: target};
   if (!a.sufficient_material) return hold('当前材料不足以构成完整知识增量，先保留私人笔记。');
   if (value.decision === 'extend') {

@@ -61,6 +61,16 @@ class PublicPublicationTests(unittest.TestCase):
         self.assertEqual(result['articles'], len(manifest['pages']))
         self.assertGreaterEqual(result['topics'], len(topics['topics']))
 
+    def test_bounded_paragraph_correction_receipt(self):
+        line = next(s for s in self.before.splitlines() if s.startswith('Encoder '))
+        head = self.commit(after=self.before.replace(line, 'A narrower synthetic claim.'), change={'schema_version': 3, 'operation': 'correct_article'})
+        self.assertGreater(validate_publication(root=self.root, base=self.base, head=head)['articles'], 0)
+
+    def test_correction_rejects_structure_changes(self):
+        head = self.commit(after=self.before.replace('## Encoder', '## Different'), change={'schema_version': 3, 'operation': 'correct_article'})
+        with self.assertRaises(ValueError):
+            validate_publication(root=self.root, base=self.base, head=head)
+
     def commit_new_article(self, mutate=None):
         files = {name: json.loads((self.root / ('content/' + name + '.json')).read_text(encoding='utf-8'))
                  for name in ('manifest','topics','anchors','architecture')}

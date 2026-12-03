@@ -115,6 +115,15 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       new_article:{slug:'synthetic-new-mechanism',title:'Synthetic new mechanism',summary:'A bounded synthetic mechanism.',tags:['synthetic'],
         relations:[{type:'related',target:article.id,reason:'Shares a stated measurement interface.'}],views:[{id:'loop_step:execution:sense',reason:'Provides observations to the execution loop.'}]}};
   }
+  if(change.correction) {
+    const row=await h.db.prepare('SELECT * FROM knowledge_candidates WHERE id=?').bind(candidate).first();
+    const original=article.markdown.split('\n').find((line,i,all)=>line.length>10 && /^[\p{L}]/u.test(line) && !/[<>|\[\]\\`]/u.test(line) && !all[i-1]?.trim() && !all[i+1]?.trim());
+    assert(original,'a regular source paragraph is available');
+    h.world.modelResponse={...h.world.modelResponse,decision:'correct',new_article:null,
+      addition_markdown:'A corrected synthetic measurement condition.',
+      conflict_review:{outcome:'narrow',original,material:'Synthetic private draft.',reason:'The example limits the scope.'},
+      assessment:{target_article_id:article.id,canonical_topic_id:null,same_topic:true,independent_topic:false,sufficient_material:true,has_increment:true,conflict:true,migration_required:false,compared_article_ids:comparisonArticles(h.world.snapshot,row,article).map(a=>a.id)}};
+  }
   const generated = await h.request('/api/candidates/' + candidate + '/proposals', {method: 'POST', body: {request_id: randomUUID(), candidate_version: 2, snapshot_revision: h.world.snapshot.revision, release_scope: change.releaseScope || 'open_pr'}});
   assert.equal(generated.status, 200, JSON.stringify(generated.data));
   const route = '/api/proposals/' + candidate + '/publication';

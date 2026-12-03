@@ -26,7 +26,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["kind", "target_id", "reason"],
         "properties": {
-          "kind": {"enum": ["extend_article", "add_section_topic", "new_article", "add_relation", "add_view_reference", "maintain_anchor", "set_focus"]},
+          "kind": {"enum": ["extend_article", "correct_article", "add_section_topic", "new_article", "add_relation", "add_view_reference", "maintain_anchor", "set_focus"]},
           "target_id": {"$ref": "#/$defs/id"},
           "reason": {"$ref": "#/$defs/text"}
         }

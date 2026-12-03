@@ -55,7 +55,7 @@ export async function harness(bindings = {}, configureMock = null) {
       const value = world.modelResponse || {answer: 'Synthetic model explanation; new material needs verification.', cited_source_ids: [], candidate: null};
       const data = origin.includes('openai') ? {status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(value)}]}], usage: {total_tokens: 100}} :
         {stop_reason: world.modelStop, content: [{type: 'text', text: JSON.stringify(value)}], usage: {input_tokens: 60, output_tokens: 40}};
-      return {statusCode: 200, data: JSON.stringify(data)};
+      return {statusCode: 200, data: JSON.stringify(world.researchResponse || data)};
     }).delay(100).persist();
   }
   if (configureMock) configureMock(mock, world);

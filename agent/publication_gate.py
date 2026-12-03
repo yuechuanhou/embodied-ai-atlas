@@ -92,6 +92,29 @@ def git(root, *args):
     return result.stdout
 
 
+def validate_paragraph_correction(before, after):
+    require(max(len(before), len(after)) < 500_000, 'Article too large')
+    old, new = (value.decode('utf-8').split('\n') for value in (before, after))
+    require(len(old) == len(new), 'Correction must retain line boundaries')
+    changed = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
+    require(len(changed) == 1, 'Exactly one paragraph must change')
+    i = changed[0]
+    require(0 < i and old.count(old[i]) == 1 and not old[i-1].strip() and
+            (i+1 == len(old) or not old[i+1].strip()), 'Expected a unique standalone paragraph')
+    for line in (old[i], new[i]):
+        require(0 < len(line) <= 2000 and line == line.strip() and
+                not re.search(r'[\x00-\x1f\x7f<>|\[\]\\\x60]', line) and
+                not re.match(r'^(?:[#>*_~!:+-]|\d+[.)]\s)', line), 'Expected plain paragraph text')
+    # Require the same paragraph to render independently in its real Markdown context.
+    import mistune
+    markdown = mistune.create_markdown(plugins=['table'])
+    for lines, line in ((old, old[i]), (new, new[i])):
+        rendered = markdown('\n'.join(lines), extensions=['fenced_code', 'tables'])
+        standalone = markdown(line).strip()
+        require(standalone.startswith('<p>') and standalone.endswith('</p>') and
+                standalone in rendered.split('\n'), 'Correction is outside a prose paragraph')
+
+
 def validate_publication(*, root, base, head):
     root = Path(root).resolve()
     require(all(re.fullmatch(r'[a-f0-9]{40}', value or '') for value in (base, head)), 'Invalid Git revision')
@@ -112,6 +135,7 @@ def validate_publication(*, root, base, head):
     receipt = json.loads(encoded)
     require(isinstance(receipt, dict) and type(receipt.get('schema_version')) is int and
             ((set(receipt) == FIELDS and receipt['schema_version'] == 1 and receipt['operation'] == 'extend_article') or
+             (set(receipt) == FIELDS and receipt['schema_version'] == 3 and receipt['operation'] == 'correct_article') or
              (set(receipt) == NEW_FIELDS and receipt['schema_version'] == 2 and receipt['operation'] == 'new_article')), 'Unsupported public receipt')
     require(encoded.encode() == canonical_bytes(receipt), 'Receipt must be canonical')
     require(receipt['base_commit'] == source_base, 'Original receipt base changed')
@@ -141,7 +165,10 @@ def validate_publication(*, root, base, head):
             require(git(root, 'ls-tree', earlier, '--', name) == git(root, 'ls-tree', later, '--', name), 'Synchronized article differs')
     before = (root / name).read_bytes()
     after = git(root, 'show', head + ':' + name)
-    require(len(before) < 500_000 and len(before) < len(after) <= len(before) + 60_000 and after.startswith(before), 'Only a bounded exact article append is supported')
+    if receipt['operation'] == 'correct_article':
+        validate_paragraph_correction(before, after)
+    else:
+        require(len(before) < 500_000 and len(before) < len(after) <= len(before) + 60_000 and after.startswith(before), 'Only a bounded exact article append is supported')
     require(hashlib.sha256(before).hexdigest() == receipt['before_sha256'] and
             hashlib.sha256(after).hexdigest() == receipt['after_sha256'], 'Public content digest mismatch')
     return validate_content_changes([{'path': name, 'before_sha256': receipt['before_sha256'], 'after_utf8': after.decode('utf-8')}], root=root)
