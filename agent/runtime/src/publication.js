@@ -112,7 +112,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       row = await save(env.DB, row, {...row.result, pending_action: 'merge'});
       const revision = await api.merge(row.input.public, row.result.pr, () => allowed(env, row.owner_id, detail.proposal, row, c));
       row = await save(env.DB, row, {...row.result, phase: 'merged', merge_sha: revision, pending_action: null}, {status: 'succeeded', milestone: 'merged'});
-      return deployment(env, row);
+      return await deployment(env, row);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : 'publication_outcome_unknown';
       const result = code === 'publication_merge_not_ready' ? {...row.result, pending_action: null} : row.result;
@@ -126,14 +126,14 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     try {
       const api = await github.connect(env, c), p = row.input.public;
       if (row.result.phase === 'indexed') return {row, state: 'published'};
-      if (row.result.phase === 'merged') return deployment(env, row);
+      if (row.result.phase === 'merged') return await deployment(env, row);
       if (row.result.pending_action === 'merge') {
         const revision = await api.merged(p, row.result.pr);
         if (!revision) return {row, state: 'outcome_unknown'};
         const adopted = await env.DB.prepare("UPDATE jobs SET result_json=?,status='succeeded',milestone='merged',error_code=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? RETURNING *")
           .bind(canonical({...row.result, phase: 'merged', merge_sha: revision, pending_action: null}), epoch(), row.id, row.owner_id, row.version).first();
         requireValue(adopted, 409, 'publication_task_changed');
-        return deployment(env, parse(adopted));
+        return await deployment(env, parse(adopted));
       }
       if (row.result.pending_action) {
         const head = await api.branch(p.branch); let result = row.result;
@@ -153,7 +153,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       if (row.result.pr) {
         const pr = await api.status(p, row.result.pr);
         row = await save(env.DB, row, {...row.result, pr}, {status: 'succeeded', milestone: pr.checks === 'passed' ? 'checks_passed' : 'pr_open', error: ['failed','closed','base_changed'].includes(pr.checks) ? 'publication_' + pr.checks : null});
-        if (pr.checks === 'passed' && row.input.release_scope === 'merge_and_deploy') return release(env, c, row, api);
+        if (pr.checks === 'passed' && row.input.release_scope === 'merge_and_deploy') return await release(env, c, row, api);
         return {row, state: pr.checks};
       }
       return {row, state: row.error_code || (row.status === 'running' ? 'outcome_unknown' : 'awaiting_resume')};

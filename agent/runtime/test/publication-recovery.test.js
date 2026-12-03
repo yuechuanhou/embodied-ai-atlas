@@ -52,13 +52,15 @@ for (const kind of ['parents', 'tree', 'content', 'ancestry', 'current_article']
       h.world.publication.ancestry = {merge_base_commit: {sha: '8'.repeat(40)}};
     }
     if (kind === 'current_article') {
+      h.world.main = h.world.snapshot.revision = '7'.repeat(40);
       h.article.markdown += '\nUnapproved replacement.\n';
       h.article.content_digest = hash(h.article.markdown);
     }
     await h.sync();
     const expected = {parents: 'publication_merge_parents_mismatch', tree: 'publication_merge_tree_mismatch',
       content: 'publication_merge_content_mismatch', ancestry: 'deployment_changed', current_article: 'publication_index_mismatch'}[kind];
-    assert.equal((await h.read()).data.status, expected);
+    const result = await h.read();
+    assert.equal(result.data.status, expected, JSON.stringify(result));
     await (await h.mf.getWorker()).scheduled({cron: '*/5 * * * *'});
     assert.notEqual((await h.db.prepare('SELECT milestone FROM jobs').first()).milestone, 'indexed');
     assert.equal(h.world.publication.writes.filter(w => w.path.endsWith('/merge')).length, 1);
