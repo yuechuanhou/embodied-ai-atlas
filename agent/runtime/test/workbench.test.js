@@ -9,6 +9,25 @@ import {readerURL, readingContext} from '../src/reading-view.js';
 import {validationFixture} from './validation-helpers.js';
 import {publicationFixture} from './publication-helpers.js';
 
+test('correction preview uses the existing publication panel and a held result removes older release controls',async t=>{
+  const h=await publicationFixture(t,{},{simple:true,releaseScope:'merge_and_deploy',correction:true});
+  const {d}=await open(t,h);d.querySelector('[data-proposal-candidate]').click();
+  await until(()=>d.querySelector('.publication-review') && !d.getElementById('proposal-close').disabled);
+  const c=d.getElementById('proposal-content');
+  assert(c.textContent.includes('拟替换为'));assert(c.querySelector('blockquote').textContent);
+  h.world.modelResponse.decision='needs_review';h.world.modelResponse.conflict_review.outcome='unresolved';
+  d.getElementById('proposal-generate').click();
+  await until(()=>c.textContent.includes('待核实') && !d.getElementById('proposal-close').disabled);
+  assert.equal(c.querySelector('.publication-review'),null);
+  const stale=await h.start();assert.equal(stale.status,409);
+  d.getElementById('question').value='unsent draft';
+  [...c.querySelectorAll('button')].find(x=>x.textContent==='帮我核实').click();
+  assert(d.getElementById('verify-dialog').open);
+  assert(d.getElementById('verify-query').value.includes('对照说法'));
+  d.getElementById('verify-cancel').click();assert.equal(d.getElementById('question').value,'unsent draft');
+  assert.equal(h.world.modelCalls.length,2);assert.equal(h.world.publication.writes.length,0);
+});
+
 test('pasting a document opens its existing candidate editor and preserves the previous chat draft',async t=>{
   const h=await harness();t.after(h.dispose);await h.sync();const session=await h.session(), {d,dom}=await open(t,h);
   d.getElementById('question').value='unfinished question';
@@ -424,7 +443,7 @@ test('workbench immediately lifts a prompt, prevents duplicates, preserves next 
   await until(() => !first.d.getElementById('send').disabled && first.d.querySelector('.candidate'));
   assert.equal(h.world.modelCalls.length, 1); assert.equal(first.d.querySelectorAll('.message').length, 2); assert.equal(q.value, 'My next draft');
   assert(first.d.querySelector('.assistant strong')); assert.equal(first.d.querySelector('#messages img'), null); assert.equal(first.d.getElementById('waiting').hidden, true);
-  assert(first.d.querySelector('.metadata').textContent.includes(article.title)); assert(first.d.querySelector('.metadata').textContent.includes('尚未指定'));
+  assert(first.d.querySelector('.metadata').textContent.includes(article.title)); assert.equal(first.d.querySelector('.metadata').closest('details').open,false);
   first.d.getElementById('rename').click(); first.d.getElementById('session-title').value = 'My VIO notes';
   first.d.getElementById('rename-form').dispatchEvent(new first.dom.window.Event('submit', {bubbles: true, cancelable: true}));
   await until(() => !first.d.getElementById('rename-dialog').open);

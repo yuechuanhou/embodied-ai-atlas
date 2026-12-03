@@ -175,7 +175,7 @@ test('ready candidates without existing articles stop before billing, while the 
   assert.equal((await bounded.generate()).status, 200);
   const request = bounded.world.modelCalls[0].request;
   assert.equal(request.store, false); assert.equal(request.text.format.name, 'atlas_private_proposal');
-  assert.deepEqual(request.text.format.schema.properties.decision.enum, ['extend', 'new_article', 'duplicate', 'needs_review']);
+  assert.deepEqual(request.text.format.schema.properties.decision.enum, ['extend','correct', 'new_article', 'duplicate', 'needs_review']);
 });
 
 test('a learning lease prevents concurrent review or deletion and an expired lease cannot commit an obsolete proposal', async t => {

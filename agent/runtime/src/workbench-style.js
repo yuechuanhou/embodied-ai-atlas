@@ -1196,6 +1196,8 @@ html:not([data-reading-mode=research]) .message.assistant>.message-avatar {posit
 .proposal-tools a {color:var(--accent);margin-left:auto}
 #proposal-progress {display:flex;align-items:center;gap:12px;color:var(--accent);padding:14px 0}
 #proposal-progress[hidden] {display:none}#proposal-progress .orbit-icon {width:36px;height:36px;flex:none}
+.conflict-note {overflow-wrap:anywhere}.conflict-note summary,.candidate details>summary {cursor:pointer}.conflict-note blockquote,.proposal-addition:is(blockquote) {margin:.6em 0;padding:.3em .8em;border-inline-start:2px solid var(--accent)}
+#verify-query {display:block;width:100%;min-height:6em;resize:vertical}
 .proposal-review,.proposal-limits {padding:14px 18px;background:var(--paper-2);border-radius:10px;margin:18px 0}
 .proposal-addition {border-left:3px solid var(--accent);padding:6px 18px;margin:18px 0;overflow-wrap:anywhere}
 .proposal-dialog details {margin:16px 0}.proposal-dialog summary {cursor:pointer;color:var(--accent)}

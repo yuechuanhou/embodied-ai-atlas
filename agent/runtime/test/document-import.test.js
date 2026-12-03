@@ -11,6 +11,7 @@ import {zipSync,strToU8} from 'fflate';
 import {harness} from './helpers.js';
 import {documentParts} from '../src/document-limits.js';
 import {readDocumentFile} from '../src/document-file.js';
+import {learningRetrieval} from '../src/knowledge.js';
 import {extractPdf} from '../src/document-pdf.js';
 
 function pdfFixture(contents) {
@@ -79,29 +80,45 @@ test('imported document material enters the same immutable proposal preparation 
 
 test('Chrome uploads a PDF through the deployed client and its authenticated parser under the real CSP',
   {skip:process.platform !== 'linux' || !process.env.GITHUB_ACTIONS},async t=>{
-    const h=await harness();t.after(h.dispose);await h.sync();
+    const h=await harness({MODEL_PROVIDER:'anthropic',MODEL_NAME:'synthetic-test-model',MODEL_API_KEY:'synthetic-key',DAILY_TOKEN_LIMIT:'300000',DAILY_CALL_LIMIT:'5'});
+    t.after(h.dispose);await h.sync();
+    const question='Encoder counterexample', source=learningRetrieval(h.world.snapshot,question,{}).sources[0];
+    h.world.modelResponse={answer:'A scoped answer.',cited_source_ids:[source.source_id],candidate:null,
+      conflict:{article_id:source.article_id,original:source.excerpt.slice(0,20),other:'counterexample',reason:'Check scope.'}};
     const pdf=Buffer.from(pdfFixture('BT /F1 12 Tf 10 100 Td (Synthetic encoder note) Tj ET')).toString('base64');
-    let finish;
+    let finish, lastStage='starting browser';
+    const requests=[];
     const result=new Promise(resolve=>{finish=resolve;});
     // A test-only nonce script selects a synthetic file using the ordinary UI.
     // The workbench and worker resources, CSP and application API come from the build.
     const driver=`(async()=>{
       const get=id=>document.getElementById(id);
+      const stage=name=>fetch('/test-stage',{method:'POST',body:name});
       async function until(f){for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,40));}
         throw Error(get('import-error')?.textContent || get('candidate-error')?.textContent || 'UI timed out');}
       try{
-        await until(()=>!get('open-import').disabled);get('open-import').click();
+        await stage('loading workbench');await until(()=>!get('open-import').disabled);get('open-import').click();
         const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob('${pdf}'),c=>c.charCodeAt(0))],'fixture.pdf'));
         get('import-file').files=transfer.files;get('import-file').dispatchEvent(new Event('change'));
-        await until(()=>!get('import-submit').disabled);
+        await stage('extracting PDF');await until(()=>!get('import-submit').disabled);
         if(!get('import-text').value.includes('Synthetic encoder note'))throw Error('wrong PDF preview');
-        get('import-submit').click();await until(()=>get('candidate-dialog').open && get('candidate-body').value.includes('Synthetic encoder note'));
+        await stage('opening imported note');get('import-submit').click();await until(()=>get('candidate-dialog').open && get('candidate-body').value.includes('Synthetic encoder note'));
+        await stage('reading conflict');get('candidate-cancel').click();
+        get('question').value='Encoder counterexample';get('form').requestSubmit();
+        await until(()=>document.querySelector('.conflict-note') && !get('send').disabled);
+        const note=document.querySelector('.conflict-note');if(note.open)throw Error('notice interrupts reading');
+        note.querySelector('summary').click();get('question').value='Unsent next question';note.querySelector('button').click();
+        const verify=get('verify-dialog');
+        if(!verify.open || !get('verify-query').value.includes('counterexample') || verify.scrollWidth>verify.clientWidth+2)throw Error('verification layout');
+        get('verify-cancel').click();if(get('question').value!=='Unsent next question')throw Error('draft lost');
         await fetch('/result',{method:'POST',body:'passed'});
-      }catch(e){await fetch('/result',{method:'POST',body:e.message});}
+      }catch(e){await fetch('/result',{method:'POST',body:'UI: '+e.message});}
     })();`;
     const server=createServer(async(req,res)=>{
       try {
         let bytes='';for await(const chunk of req)bytes+=chunk;
+        if(req.url==='/test-stage'){lastStage=bytes;res.end();return;}
+        requests.push((req.url || '').split('?')[0]);
         if(req.url==='/result'){res.end();finish(bytes);return;}
         const response=await h.request(req.url,{method:req.method,...(bytes?{body:JSON.parse(bytes)}:{})});
         const headers=Object.fromEntries(response.headers); delete headers['content-length'];delete headers['content-encoding'];
@@ -115,11 +132,11 @@ test('Chrome uploads a PDF through the deployed client and its authenticated par
     });
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const profile=await mkdtemp(path.join(tmpdir(),'orbit-fixture-'));
-    const browser=spawn('google-chrome',['--headless=new','--no-first-run','--disable-background-networking','--disable-extensions',
+    const browser=spawn('google-chrome',['--headless=new','--window-size=420,850','--no-first-run','--disable-background-networking','--disable-extensions',
       '--user-data-dir='+profile,'http://127.0.0.1:'+server.address().port+'/'],{stdio:'ignore'});
     const exited=new Promise(resolve=>{browser.on('close',code=>{finish('Chrome exited '+code);resolve();});});
     browser.on('error',error=>finish(error.message));
-    const timer=setTimeout(()=>finish('Chrome fixture timed out'),30000);
+    const timer=setTimeout(()=>finish('Chrome fixture timed out at '+lastStage+'; resources: '+requests.slice(-15).join(' ')),75000);
     try{assert.equal(await result,'passed');}
     finally{clearTimeout(timer);browser.kill();await exited;server.closeAllConnections();server.close();await rm(profile,{force:true,recursive:true,maxRetries:3});}
   });

@@ -13,10 +13,10 @@ export async function reviewRenewal(db, owner, row, detail, snapshot, config, ap
     approval.proposal_id === old.proposal_id && approval.proposal_version === old.proposal_version &&
     approval.patch_digest === old.patch_digest && approval.release_scope === 'merge_and_deploy', 409, 'publication_renewal_unavailable');
   const sync = await db.prepare('SELECT * FROM runtime_sync WHERE id=1').first();
-  const candidate = await db.prepare('SELECT version,status FROM knowledge_candidates WHERE id=? AND owner_id=?').bind(detail.review.candidate_id, owner).first();
+  const candidate = await db.prepare('SELECT version,status,placement_json FROM knowledge_candidates WHERE id=? AND owner_id=?').bind(detail.review.candidate_id, owner).first();
   const latest = await db.prepare('SELECT MAX(proposal_version) AS n FROM proposal_versions WHERE owner_id=? AND proposal_id=?').bind(owner, old.proposal_id).first();
   requireValue(snapshot && !sync.error_code && !sync.lock_token && sync.repo_head === snapshot.revision && sync.published_revision === snapshot.revision &&
-    latest.n === old.proposal_version && candidate?.status === 'ready' && candidate.version === detail.review.candidate_version, 409, 'publication_basis_changed');
+    latest.n === old.proposal_version && candidate?.status === 'ready' && candidate.version === detail.review.candidate_version && (JSON.parse(candidate.placement_json).held_through_version || 0)<old.proposal_version, 409, 'publication_basis_changed');
   requireValue(snapshot.contract_digest === old.contract_digest || snapshot.proposal_context?.['agent/publication_gate.py'], 409, 'publication_basis_changed');
   const next = {...old, proposal_version: old.proposal_version + 1, base_commit: snapshot.revision,
     published_revision: snapshot.revision, index_revision: snapshot.revision, contract_digest: snapshot.contract_digest};

@@ -422,7 +422,8 @@
     if(!readerMode||!DATA.private_agent_origin)return;
     const context=readingData(anchor),article=byId[context.article_id];
     const label=article?article.title+(context.anchor?' · '+(article.toc.find(h=>h.id===context.anchor)?.title||context.anchor):''):'Atlas · '+(context.view||'系统总览');
-    window.parent.postMessage({channel:'atlas-reader',version:1,type,context,label,url:readerLocation(),...(Number.isFinite(top)?{top}:{})},DATA.private_agent_origin);
+    const selected=type==='ask' && article ? window.getSelection()?.toString().trim().slice(0,1400) : '';
+    window.parent.postMessage({channel:'atlas-reader',version:1,type,context,label,url:readerLocation(),...(selected?{selected_text:selected}:{}),...(Number.isFinite(top)?{top}:{})},DATA.private_agent_origin);
   }
   function askOrbit(event,anchor) {
     const context=readingData(anchor);

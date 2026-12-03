@@ -73,7 +73,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
       }; actions.append(scope);
     }
     root.append(actions, node('p', auto ? '确认后将这一版正文放入网站；系统自动检查、合并和发布。私人笔记与整理备注保持私有。' : '点击即表示你已审阅并允许以上内容公开；本次只创建 PR，用于测试，不会自动合并。', 'muted'));
-    if (state?.error_code) root.append(node('p', errors[state.error_code] || '阶段尚未完成：' + state.error_code, 'dialog-error'));
+    if (state?.error_code && (state.error_code !== state.status || !errors[state.status])) root.append(node('p', errors[state.error_code] || '阶段尚未完成：' + state.error_code, 'dialog-error'));
   }
   function schedule(ticket) {
     clearTimeout(timer);
