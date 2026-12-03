@@ -17,7 +17,7 @@ export function stagingConfig(databaseId) {
     observability: {enabled: false}, logpush: false,
     d1_databases: [{binding: 'DB', database_name: WORKER_NAME, database_id: databaseId,
       migrations_dir: path.resolve(ROOT, '../db/migrations')}],
-    rules: [{type: 'Text', globs: ['**/*.css', '**/*.svg', '**/workbench-client.js'], fallthrough: true}],
+    rules: [{type: 'Text', globs: ['**/*.css', '**/*.svg', '**/workbench-client.js', '**/document-parser.js'], fallthrough: true}],
     vars: {MODEL_PROVIDER: 'disabled'}};
 }
 

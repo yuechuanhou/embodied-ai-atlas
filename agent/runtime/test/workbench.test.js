@@ -9,6 +9,19 @@ import {readerURL, readingContext} from '../src/reading-view.js';
 import {validationFixture} from './validation-helpers.js';
 import {publicationFixture} from './publication-helpers.js';
 
+test('pasting a document opens its existing candidate editor and preserves the previous chat draft',async t=>{
+  const h=await harness();t.after(h.dispose);await h.sync();const session=await h.session(), {d,dom}=await open(t,h);
+  d.getElementById('question').value='unfinished question';
+  d.getElementById('open-import').click();assert(d.getElementById('import-dialog').open);
+  const input=d.getElementById('import-text');input.value='# VIO\n\nIndependent private source material.';
+  input.dispatchEvent(new dom.window.Event('input'));
+  d.getElementById('import-submit').click();
+  await until(()=>d.getElementById('candidate-dialog').open && d.getElementById('candidate-body').value.includes('private source material'));
+  assert.equal(d.getElementById('import-dialog').open,false);assert.equal(h.world.modelCalls.length,0);
+  d.getElementById('candidate-cancel').click();d.querySelector('[data-session-id="'+session+'"].session-item').click();
+  await until(()=>d.getElementById('question').value==='unfinished question');
+});
+
 test('new-article preview includes every file and publishes from the existing single confirmation', async t => {
   const h = await publicationFixture(t, {}, {simple:true,releaseScope:'merge_and_deploy',newArticle:true});
   const ui = await open(t,h), d = ui.d;

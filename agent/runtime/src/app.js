@@ -10,8 +10,9 @@ import {candidateDetail, candidateFor, exportCandidate, saveCandidate} from './c
 import {proposalRoute} from './proposal-preparation.js';
 import {createProposalValidation} from './proposal-validation.js';
 import {createPublication} from './publication.js';
+import {importDocument} from './document-import.js';
 
-export function createApplication({fetchImpl = fetch, renderWorkbench = null} = {}) {
+export function createApplication({fetchImpl = fetch, renderWorkbench = null, documentParser = null} = {}) {
   const authenticate = createAuthenticator(fetchImpl), synchronize = createKnowledgeSync(fetchImpl);
   const validation = createProposalValidation({fetchImpl, synchronize});
   const publication = createPublication({fetchImpl, synchronize});
@@ -26,15 +27,24 @@ export function createApplication({fetchImpl = fetch, renderWorkbench = null} = 
       if (pathname.startsWith('/api/')) requireValue((!request.headers.get('Origin') || request.headers.get('Origin') === env.PRIVATE_ORIGIN) &&
         request.headers.get('Sec-Fetch-Site') !== 'cross-site', 403, 'request_origin_required');
       if (!['GET', 'HEAD'].includes(method)) mutationGuard(request, env);
+      if (pathname === '/document-parser.js' && method === 'GET' && documentParser) {
+        return new Response(documentParser,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'private, no-store',
+          'Content-Security-Policy':"default-src 'none'",'X-Content-Type-Options':'nosniff'}});
+      }
       if (pathname === '/' && method === 'GET') {
         requireValue(renderWorkbench, 503, 'workbench_unavailable');
         const nonce = uid().replace(/-/g, '');
         return new Response(renderWorkbench(nonce), {headers: {'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-          'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src https://www.yuechuanhou.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
+          'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce + "'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src https://www.yuechuanhou.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
       }
       requireValue(env.DB, 503, 'database_not_configured');
       const db = env.DB;
+      if (pathname === '/api/document-imports' && method === 'POST') {
+        const body = await readJSONRequest(request, 750000);
+        const result = await importDocument(db, owner, body, await synchronize(env));
+        return json(result, result.reused ? 200 : 201);
+      }
       if (pathname === '/api/status' && method === 'GET') {
         const sync = await db.prepare('SELECT repo_head,published_revision,checked_at,error_code FROM runtime_sync WHERE id=1').first();
         const snapshot = await activeSnapshot(db), config = modelConfiguration(env);

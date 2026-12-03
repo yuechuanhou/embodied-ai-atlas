@@ -61,7 +61,7 @@ export async function harness(bindings = {}, configureMock = null) {
   if (configureMock) configureMock(mock, world);
   const mf = new Miniflare({modules: true, modulesRoot: ROOT, scriptPath: path.join(ROOT, '.preview/private-worker/index.js'),
     serviceBindings: {TEST_VALIDATION: {name: kCurrentWorker, entrypoint: 'ValidationBroker'}},
-    modulesRules: [{type: 'Text', include: ['**/*workbench-client.js', '**/*.css', '**/*.svg']}, {type: 'ESModule', include: ['**/*.js'], fallthrough: true}],
+    modulesRules: [{type: 'Text', include: ['**/*workbench-client.js', '**/*document-parser.js', '**/*.css', '**/*.svg']}, {type: 'ESModule', include: ['**/*.js'], fallthrough: true}],
     compatibilityDate: '2026-07-30', fetchMock: mock, d1Databases: {DB: 'atlas-runtime-test'},
     bindings: {ACCESS_ISSUER: ISSUER, ACCESS_AUD: 'atlas-test-audience', PRIVATE_ORIGIN: ORIGIN,
       OWNER_EMAIL: OWNER, MODEL_PROVIDER: 'disabled', ...bindings}});

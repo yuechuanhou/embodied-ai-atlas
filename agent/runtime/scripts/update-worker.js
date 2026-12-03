@@ -24,10 +24,10 @@ const digest = value => createHash('sha256').update(stable(value)).digest('hex')
 export async function readBundle() {
   const main = (await readFile(path.join(BUNDLE, 'index.js'), 'utf8')).replace(/^\/\/# sourceMappingURL=.*$/gm, '');
   const imports = [...main.matchAll(/^import\s.+?\sfrom\s["']([^"']+)["'];?$/gm)].map(m => m[1]).filter(name => name !== 'cloudflare:workers');
-  requireValue(main.length > 1000 && imports.length === 3 && new Set(imports).size === 3, 'invalid_worker_bundle');
+  requireValue(main.length > 1000 && imports.length === 4 && new Set(imports).size === 4, 'invalid_worker_bundle');
   const modules = [{name: 'index.js', type: 'application/javascript+module', content: main}];
   for (const dependency of imports) {
-    requireValue(/^\.\/[a-f0-9]{40}-(workbench-client\.js|site\.css|mark\.svg)$/.test(dependency), 'unexpected_worker_module');
+    requireValue(/^\.\/[a-f0-9]{40}-(workbench-client\.js|document-parser\.js|site\.css|mark\.svg)$/.test(dependency), 'unexpected_worker_module');
     modules.push({name: dependency.slice(2), type: 'text/plain', content: await readFile(path.join(BUNDLE, dependency), 'utf8')});
   }
   return modules;
@@ -76,11 +76,11 @@ export async function updateWorker({mode = 'plan', confirmation = '', env = proc
       subdomain: {enabled: subdomain.enabled, previews_enabled: subdomain.previews_enabled}, schedules: schedules.schedules.map(({cron}) => ({cron}))};
   }
   const before = await state(), modules = await bundle();
-  requireValue(Array.isArray(modules) && modules.length === 4 && modules[0].name === 'index.js' &&
+  requireValue(Array.isArray(modules) && modules.length === 5 && modules[0].name === 'index.js' &&
     new Set(modules.map(m => m.name)).size === modules.length && modules.every(m =>
       typeof m.content === 'string' && m.content.length > 0 && m.content.length <= 2_000_000 &&
       (m.name === 'index.js' && m.type === 'application/javascript+module' ||
-        /^[a-f0-9]{40}-(workbench-client\.js|site\.css|mark\.svg)$/.test(m.name) && m.type === 'text/plain')), 'invalid_worker_bundle');
+        /^[a-f0-9]{40}-(workbench-client\.js|document-parser\.js|site\.css|mark\.svg)$/.test(m.name) && m.type === 'text/plain')), 'invalid_worker_bundle');
   const source = env.GITHUB_SHA;
   if (mode === 'plan') return {worker: WORKER_NAME, status: 'existing_worker_update_ready', source_revision: source, mutations: false, publication_schedule: before.schedules.length ? 'already_enabled' : 'enable_five_minute_on_deploy'};
   const form = new FormData();

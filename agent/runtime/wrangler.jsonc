@@ -12,7 +12,7 @@
     "database_id": "00000000-0000-0000-0000-000000000000",
     "migrations_dir": "../db/migrations"
   }],
-  "rules": [{"type": "Text", "globs": ["**/*.css", "**/*.svg", "**/workbench-client.js"], "fallthrough": true}],
+  "rules": [{"type": "Text", "globs": ["**/*.css", "**/*.svg", "**/workbench-client.js", "**/document-parser.js"], "fallthrough": true}],
   "triggers": {"crons": ["*/5 * * * *"]},
   "vars": {"MODEL_PROVIDER": "disabled"}
 }

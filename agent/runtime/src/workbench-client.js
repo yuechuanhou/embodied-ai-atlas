@@ -1,3 +1,4 @@
+import {createDocumentImport} from './document-import-editor.js';
 import {renderMarkdown} from './markdown.js';
 import {AGENT_NAME, createReadingView} from './reading-view.js';
 import {createCandidateEditor} from './candidate-editor.js';
@@ -35,6 +36,7 @@ function controls() {
   const locked = busy || deleting || savingSession || proposalBusy;
   if (locked) closeSessionMenu(false);
   get('send').disabled = !ready || locked;
+  get('open-import').disabled = !ready || locked;
   get('more').disabled = !ready || locked;
   for (const id of ['new-session', 'rename', 'delete-session']) get(id).disabled = !ready || locked || (id !== 'new-session' && !active);
   get('export').disabled = !active || deleting;
@@ -87,6 +89,13 @@ function candidates(items) {
     row('Topic 归属', '尚未指定');
     card.append(metadata);
     if (view.organization) card.append(candidateAdvice(document, candidate));
+    const source = JSON.parse(candidate.placement_json || '{}').document_source;
+    if (source) {
+      const original = node('details');
+      original.append(node('summary', '导入原文 · ' + (source.name || '粘贴文本') + (source.total > 1 ? ' · '+source.part+'/'+source.total : '')),
+        node('pre', source.text, 'proposal-diff'));
+      card.append(original);
+    }
     if (view.unresolved || view.domain_mismatch) card.append(node('p', '归属信息与当前知识快照不一致，需要重新核对。', 'candidate-warning'));
     if (view.article_topics?.length) {
       const refs = node('details'); refs.append(node('summary', '文章已有 Topic · 归类参考'));
@@ -404,7 +413,7 @@ get('toggle-candidates').onclick = () => setPanel('candidates', get('app').class
 get('close-history').onclick = () => setPanel('history', false); get('close-candidates').onclick = () => setPanel('candidates', false);
 get('scrim').onclick = () => {setPanel('history', false); setPanel('candidates', false);};
 document.addEventListener('keydown', event => {
-  if (get('delete-dialog').open || get('rename-dialog').open || get('candidate-dialog').open || get('proposal-dialog').open) return;
+  if (get('import-dialog').open || get('delete-dialog').open || get('rename-dialog').open || get('candidate-dialog').open || get('proposal-dialog').open) return;
   if (menuTarget) {
     const items = [...get('session-menu').querySelectorAll('[role=menuitem]')], index = items.indexOf(document.activeElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -433,6 +442,16 @@ const proposalEditor = createProposalEditor({get, api, announce, isBusy: () => b
 const candidateEditor = createCandidateEditor({get, api, announce, isBusy: () => busy || deleting || savingSession || proposalBusy,
   onSaved: saved => {if (saved.session_id === active) {candidates(currentCandidates.map(c => c.id === saved.id ? saved : c)); controls();}},
   onPrepare: saved => proposalEditor.open(saved, [...get('candidates').querySelectorAll('[data-proposal-candidate]')].find(b => b.dataset.proposalCandidate === saved.id), {prepare: true})});
+createDocumentImport({get,api,isBusy:()=>!ready || busy || deleting || savingSession || proposalBusy,
+  onImported:async(result, close)=>{
+    const data=await load(result.session_id); await list();
+    close(); setPanel('candidates',true);
+    announce(result.reused ? '已打开之前导入的文档。' : '文档已保存为私人笔记。');
+    if (data?.candidates.length===1 && !result.reused) {
+      const candidate=data.candidates[0];
+      await candidateEditor.open(candidate.id,get('candidates').querySelector('[data-candidate-id]'));
+    }
+  }});
 get('private-context').textContent = context.article_id ? '阅读上下文 · ' + context.article_id : '';
 candidates([]); controls();
 (async () => {try {
