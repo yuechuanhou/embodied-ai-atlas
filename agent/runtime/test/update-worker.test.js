@@ -6,7 +6,7 @@ const account = 'b'.repeat(32), databaseId = '12345678-1234-4234-8234-123456789a
 const env = {CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: 'synthetic-worker-token',
   ATLAS_D1_DATABASE_ID: databaseId, GITHUB_SHA: 'a'.repeat(40)};
 const modules = [{name: 'index.js', type: 'application/javascript+module', content: 'export default {};'},
-  ...['workbench-client.js', 'site.css', 'mark.svg'].map((name, i) => ({
+  ...['workbench-client.js', 'document-parser.js', 'site.css', 'mark.svg'].map((name, i) => ({
     name: String(i).repeat(40) + '-' + name, type: 'text/plain', content: 'synthetic module'}))];
 function harness({failure = 0, database = {}, change = {}, driftBefore = false, driftAfter = false, schedules = []} = {}) {
   const calls = [], uploads = [], masked = []; let reads = 0;
@@ -62,7 +62,7 @@ test('code upload keeps binding types rather than reading or rewriting Secret va
   assert(!h.calls.some(c => /\/secrets/.test(c.url)));
   assert.equal(metadata.main_module, 'index.js'); assert.equal(metadata.observability.enabled, false);
   assert.equal(form.get('index.js').type, 'application/javascript+module');
-  assert.equal([...form.keys()].length, 5);
+  assert.equal([...form.keys()].length, 6);
   assert.equal(h.calls.filter(c => c.init.method !== 'GET').length, 2);
   assert.equal(result.publication_schedule, 'five_minute_verified');
   assert(!h.calls.some(c => /query|secrets|access|zones|routes|billing/.test(c.url)));
@@ -98,7 +98,7 @@ test('configuration drift and uncertain upload failures never trigger rollback, 
 
 test('update validates the actual dry-run modules, excluding stale assets and source maps', async () => {
   const files = await readBundle();
-  assert.equal(files.length, 4); assert.equal(files[0].name, 'index.js');
+  assert.equal(files.length, 5); assert.equal(files[0].name, 'index.js');
   assert(files.every(f => !f.name.endsWith('.map') && f.name !== 'README.md'));
   assert.equal(files.filter(f => f.name.endsWith('-workbench-client.js')).length, 1);
 });
