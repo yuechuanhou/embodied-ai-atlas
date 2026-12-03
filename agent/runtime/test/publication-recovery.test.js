@@ -5,6 +5,35 @@ import {hash} from './helpers.js';
 
 const automatic = t => publicationFixture(t, {}, {releaseScope: 'merge_and_deploy', simple: true});
 
+test('a missing merge revision recovers through the supported PR schema without republishing', async t => {
+  const h = await automatic(t);
+  await h.start();
+  h.world.publication.checks = 'success';
+  h.world.publication.pull = {merge_commit_sha: undefined};
+  assert.equal((await h.read()).data.status, 'outcome_unknown');
+  assert.equal((await h.read()).data.status, 'publication_merge_revision_invalid');
+  const before = await h.db.prepare('SELECT id,result_json FROM jobs').first();
+  assert.equal(JSON.parse(before.result_json).pending_action, 'merge');
+  const writes = h.world.publication.writes.length;
+  delete h.world.publication.pull;
+  h.deploy();
+  await h.sync();
+  const result = await h.read();
+  assert.equal(result.data.status, 'published', JSON.stringify(result.data));
+  assert.equal(result.data.merge_revision, h.mergeSha);
+  assert.equal(result.data.stale, false);
+  const saved = await h.db.prepare('SELECT id,error_code,milestone FROM jobs').first();
+  assert.equal(saved.id, before.id);
+  assert.equal(saved.error_code, null);
+  assert.equal(saved.milestone, 'indexed');
+  const prReads = h.world.publication.reads.filter(r => r.path === '/pulls/41');
+  assert.ok(prReads.length > 0);
+  assert.ok(prReads.every(r => r.api_version === '2022-11-28'));
+  assert.equal(h.world.publication.writes.length, writes);
+  assert.equal(h.world.publication.writes.filter(w => w.path.endsWith('/merge')).length, 1);
+  assert.equal(h.world.modelCalls.length, 1);
+});
+
 test('a blocked merge reconciles after approval expiration and a later deployment without replaying a write', async t => {
   const h = await automatic(t);
   await h.start();

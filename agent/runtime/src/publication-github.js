@@ -2,6 +2,10 @@ import {importPKCS8, SignJWT} from 'jose';
 import {ApiError, canonical, epoch, exactKeys, hex40, record, readText, requireValue, sha256} from './common.js';
 import {PUBLIC_REPOSITORY, REQUIRED_PUBLIC_CHECKS} from './publication-projection.js';
 
+// Publication recovery requires PR.merge_commit_sha, removed in API 2026-03-10.
+// Keep this supported schema until recovery has another verified merge identifier.
+// https://docs.github.com/en/rest/about-the-rest-api/breaking-changes
+const GITHUB_API_VERSION = '2022-11-28';
 const numeric = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
 export function publicationConfiguration(env) {
   if (!env.PUBLICATION_CONFIG) return null;
@@ -22,7 +26,7 @@ export function createPublicationGitHub(fetchImpl = fetch) {
   async function raw(path, token, method = 'GET', body, missing = false) {
     let response;
     try {response = await fetchImpl('https://api.github.com' + path, {method, redirect: 'manual', signal: AbortSignal.timeout(12000),
-      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10',
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': GITHUB_API_VERSION,
         'User-Agent': 'Orbit-Atlas-publication', ...(method === 'GET' ? {'Cache-Control': 'no-cache'} : {}), ...(body ? {'Content-Type': 'application/json'} : {})}, ...(body ? {body: JSON.stringify(body)} : {})});}
     catch {throw new ApiError(503, method === 'GET' ? 'publication_github_unavailable' : 'publication_outcome_unknown');}
     if (missing && response.status === 404) return null;
