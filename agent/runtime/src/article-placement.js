@@ -23,6 +23,9 @@ export function comparisonArticles(snapshot, candidate, preferred) {
 }
 
 export function decidePlacement(value, {snapshot, candidate, article, compared}) {
+  const explicitCorrection=JSON.parse(candidate.placement_json).correction_requested;
+  if (explicitCorrection && !['correct','needs_review','duplicate'].includes(value.decision))
+    return {decision:'needs_review',article,reason:'已保留纠错请求。请定位原句和可支持的改法，再准备替换预览。'};
   // Retain compatibility with previously supported append-only model fixtures.
   // The current provider schema always requires the explicit assessment.
   if (value.assessment === undefined) {

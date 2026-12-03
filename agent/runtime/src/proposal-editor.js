@@ -99,8 +99,8 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
     get('proposal-generate').classList.add('send'); dialog.showModal(); working = true; controls();
     try {
       metadata = await api('/api/candidates/' + candidate.id + '/proposals');
-      if (metadata.latest) metadata.latest_is_current = await show(metadata.latest);
-      if (metadata.saved_result && (!metadata.latest || !metadata.saved_result.proposal_version)) await handleResult({...metadata.saved_result, reused: true});
+      if (metadata.saved_result && !metadata.saved_result.proposal_version) await handleResult({...metadata.saved_result, reused: true});
+      else if (metadata.latest) metadata.latest_is_current = await show(metadata.latest);
       else if (!metadata.latest) get('proposal-status').textContent = '准备整理 · 保留原笔记，整理你选择的内容';
     } catch (e) {error(e);}
     finally {working = false; controls(); get('proposal-close').focus();}

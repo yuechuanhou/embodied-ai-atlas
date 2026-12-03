@@ -19,6 +19,7 @@ test('correction preview uses the existing publication panel and a held result r
   d.getElementById('proposal-generate').click();
   await until(()=>c.textContent.includes('待核实') && !d.getElementById('proposal-close').disabled);
   assert.equal(c.querySelector('.publication-review'),null);
+  const stale=await h.start();assert.equal(stale.status,409);
   d.getElementById('question').value='unsent draft';
   [...c.querySelectorAll('button')].find(x=>x.textContent==='帮我核实').click();
   assert(d.getElementById('verify-dialog').open);

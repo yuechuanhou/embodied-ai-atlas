@@ -107,12 +107,11 @@ def validate_paragraph_correction(before, after):
                 not re.match(r'^(?:[#>*_~!:+-]|\d+[.)]\s)', line), 'Expected plain paragraph text')
     # Require the same paragraph to render independently in its real Markdown context.
     import mistune
-    markdown = mistune.create_markdown(plugins=['table'])
+    parse = mistune.create_markdown(renderer='ast', plugins=['table'])
     for lines, line in ((old, old[i]), (new, new[i])):
-        rendered = markdown('\n'.join(lines), extensions=['fenced_code', 'tables'])
-        standalone = markdown(line).strip()
-        require(standalone.startswith('<p>') and standalone.endswith('</p>') and
-                standalone in rendered.split('\n'), 'Correction is outside a prose paragraph')
+        standalone = parse(line)
+        require(len(standalone) == 1 and standalone[0]['type'] == 'paragraph' and
+                standalone[0] in parse('\n'.join(lines)), 'Correction is outside a prose paragraph')
 
 
 def validate_publication(*, root, base, head):

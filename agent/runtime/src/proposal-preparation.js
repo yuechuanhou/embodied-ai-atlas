@@ -61,9 +61,10 @@ export async function proposalDetail(db, owner, id, version, snapshot, sync) {
     files.push({path: file.path, before_utf8: before, after_utf8: file.after_utf8,
       addition: review.operation === 'correct_article' ? review.replacement : file.path.endsWith('.md') ? file.after_utf8.slice(before?.length || 0) : ''});
   }
-  const candidate = await db.prepare('SELECT version,status FROM knowledge_candidates WHERE id=? AND owner_id=?').bind(review.candidate_id, owner).first();
+  const candidate = await db.prepare('SELECT version,status,placement_json FROM knowledge_candidates WHERE id=? AND owner_id=?').bind(review.candidate_id, owner).first();
+  const versionNumber=proposal.proposal_version;
   const stale = !current(snapshot, sync) || snapshot.contract_digest !== proposal.contract_digest || snapshot.revision !== proposal.base_commit ||
-    !candidate || candidate.version !== review.candidate_version || candidate.status !== 'ready';
+    !candidate || (JSON.parse(candidate.placement_json).held_through_version || 0) >= versionNumber || candidate.version !== review.candidate_version || candidate.status !== 'ready';
   return {proposal, review, files, stale, status: 'private_draft', publishable: false,
     checks: {exact_append: review.operation !== 'extend_article' ? 'not_applicable' : 'passed', envelope: 'prepared_v1', repository_build: 'not_run', semantic_validation: 'not_run',
       technical_review: proposal.material_selection ? 'not_requested' : 'pending', editorial_review: 'pending', public_scope_review: 'pending'},
@@ -194,6 +195,13 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
           .bind(candidate.id, version, owner, envelope.patch_digest, snapshot.revision, snapshot.contract_digest, envelope.publication.release_scope, encoded, now),
         db.prepare('INSERT INTO proposal_candidates(proposal_id,proposal_version,candidate_id,owner_id) VALUES(?,?,?,?)').bind(candidate.id, version, candidate.id, owner));
       result = {...result, proposal_id: candidate.id, proposal_version: version};
+    }
+    if (!result.proposal_version) {
+      // Make superseded versions ineligible even in another open tab.
+      statements.push(db.prepare("UPDATE knowledge_candidates SET placement_json=json_set(placement_json,'$.held_through_version',(SELECT COALESCE(MAX(proposal_version),0) FROM proposal_versions WHERE proposal_id=? AND owner_id=?),'$.last_conflict',json(?)) WHERE id=? AND owner_id=? AND version=?")
+        .bind(candidate.id,owner,canonical(value.decision==='needs_review' && result.conflict_review ? {...result.conflict_review,revision:snapshot.revision} : null),candidate.id,owner,candidate.version));
+    } else {
+      statements.push(db.prepare("UPDATE knowledge_candidates SET placement_json=json_remove(placement_json,'$.last_conflict') WHERE id=? AND owner_id=?").bind(candidate.id,owner));
     }
     statements.push(db.prepare("UPDATE runtime_requests SET status='completed',response_json=?,updated_at=? WHERE id=? AND owner_id=?").bind(canonical(result), epoch(), requestId, owner),
       db.prepare('UPDATE sessions SET active_request_id=NULL,lease_until=NULL WHERE id=? AND owner_id=? AND active_request_id=?').bind(candidate.session_id, owner, requestId),

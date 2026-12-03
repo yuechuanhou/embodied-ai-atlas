@@ -78,14 +78,6 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
         const reported=groundedNotice(result.conflict,JSON.parse(input.input).sources,body.message,selected);
         result.conflict=reported;
         result.candidate=null;
-        if (reported && correctionRequested(body.message)) {
-          const article=snapshot.articles.find(a=>a.id===reported.article_id);
-          result.candidate={candidate_id:null,title:'纠错 · '+article.title+' · '+reported.original.slice(0,45),
-            markdown:reported.original+'\n\n'+body.message,article_id:article.id,primary_domain:article.primary_domain};
-        }
-      }
-      if(query===null && correctionRequested(body.message) && !result.conflict && result.candidate) {
-        result.candidate.markdown=body.message;
       }
     } else {
       result = {answer: (fresh ? '模型尚未配置，当前提供站内检索。' : '暂时无法核对最新部署；以下引用来自最近可用快照。') +
@@ -96,11 +88,18 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
         primary_domain: context.article_id ? snapshot.articles.find(a => a.id === context.article_id).primary_domain : null,
       }};
     }
+    const direct = query===null && correctionRequested(body.message);
+    if(direct) {
+      const original=result.conflict?.original || selected;
+      const article=snapshot.articles.find(a=>a.id===(result.conflict?.article_id || context.article_id || result.candidate?.article_id));
+      result.candidate={candidate_id:null,title:('纠错 · '+(article?.title || '待定位原文')+' · '+(original || body.message).slice(0,45)).slice(0,160),
+        markdown:[original,body.message].filter(Boolean).join('\n\n'),article_id:article?.id || null,primary_domain:article?.primary_domain || null};
+    }
     const citations = sources.filter(source => result.cited_source_ids.includes(source.source_id));
     const statements = [], candidate = result.candidate;
     let candidateId = null;
     if (candidate) {
-      const dedup = await sha256(candidate.title.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' '));
+      const dedup = direct ? await sha256('correction:'+requestId) : await sha256(candidate.title.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' '));
       const prior = candidate.candidate_id ? await db.prepare('SELECT * FROM knowledge_candidates WHERE id=? AND owner_id=? AND session_id=?').bind(candidate.candidate_id, ownerId, sessionId).first() :
         await db.prepare('SELECT * FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND dedup_key=?').bind(sessionId, ownerId, dedup).first();
       candidateId = prior?.id || uid();
@@ -109,7 +108,7 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       if (!prior || JSON.parse(prior.placement_json).owner_edited !== true && !['ready', 'dismissed'].includes(prior.status)) {
       statements.push(db.prepare("INSERT INTO knowledge_candidates(id,owner_id,session_id,title,dedup_key,status,evidence_status,draft_markdown,placement_json,source_revision,created_at,updated_at) VALUES(?,?,?,?,?,'researching','insufficient',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,draft_markdown=excluded.draft_markdown,placement_json=excluded.placement_json,source_revision=excluded.source_revision,version=version+1,updated_at=excluded.updated_at")
         .bind(candidateId, ownerId, sessionId, candidate.title, prior?.dedup_key || dedup, knowledgeOnlyNote(candidate.markdown),
-          canonical({article_id: candidate.article_id, primary_domain: candidate.primary_domain, unverified: true,
+          canonical({article_id: candidate.article_id, primary_domain: candidate.primary_domain, unverified: true, ...(direct ? {correction_requested:true, owner_edited:true} : {}),
             organization: candidate.organization || defaultOrganization(candidate.primary_domain)}), snapshot.revision, now, now));
       const sourceId = await sha256(ownerId + ':' + requestId + ':inference');
       statements.push(db.prepare("INSERT INTO source_records(id,owner_id,kind,reference,revision,visibility,checked_at,metadata_json) VALUES(?,?,'inference',?,?,'private',?,?)")
@@ -123,7 +122,7 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
     statements.unshift(db.prepare('INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN active_request_id=? AND lease_until>=? THEN 1 ELSE 0 END FROM sessions WHERE id=? AND owner_id=?')
       .bind(requestId, requestId, epoch(), sessionId, ownerId));
     statements.push(db.prepare("INSERT INTO messages(id,session_id,sequence,role,body,status,citations_json,metadata_json,created_at) VALUES(?,?,?,'assistant',?,'complete',?,?,?)")
-      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId, conflict:result.conflict || null, references:result.references || [], model_usage: modelUsage, context_usage: contextUsage}), epoch()));
+      .bind(requestId + ':assistant', sessionId, sequence + 1, result.answer, canonical(citations), canonical({revision: snapshot.revision, mode, candidate_id: candidateId, correction_requested:direct, conflict:result.conflict || null, references:result.references || [], model_usage: modelUsage, context_usage: contextUsage}), epoch()));
     statements.push(db.prepare("UPDATE runtime_requests SET status='completed',response_json=?,updated_at=? WHERE id=? AND owner_id=?").bind(canonical(output), epoch(), requestId, ownerId));
     statements.push(db.prepare('UPDATE sessions SET active_request_id=NULL,lease_until=NULL,updated_at=? WHERE id=? AND owner_id=? AND active_request_id=?').bind(epoch(), sessionId, ownerId, requestId));
     statements.push(db.prepare('DELETE FROM runtime_commit_guards WHERE request_id=?').bind(requestId));

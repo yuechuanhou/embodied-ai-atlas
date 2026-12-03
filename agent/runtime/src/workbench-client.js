@@ -72,6 +72,11 @@ function appendMessage(message, optimistic = false) {
     verify.onclick=()=>draftVerification(c.original,c.other);
     panel.append(verify); el.append(panel);
   }
+  if(meta.correction_requested && meta.candidate_id) {
+    const edit=node('button','查看纠错笔记');edit.type='button';
+    edit.onclick=()=>candidateEditor.open(meta.candidate_id,edit);
+    el.append(edit);
+  }
   if (meta.references?.length) {
     const group=node('div','','sources'); group.setAttribute('aria-label','本次核实引用的资料');
     for(const ref of meta.references)group.append(safeLink(ref.title,ref.url,'source'));
@@ -125,7 +130,13 @@ function candidates(items) {
     const placementDetails=node('details'); placementDetails.append(node('summary','知识归属'),metadata);
     card.append(placementDetails);
     if (view.organization) card.append(candidateAdvice(document, candidate));
-    const source = JSON.parse(candidate.placement_json || '{}').document_source;
+    const stored=JSON.parse(candidate.placement_json || '{}'), source=stored.document_source;
+    if(stored.last_conflict) {
+      const held=node('details','','candidate-organization');
+      held.append(node('summary','保留的分歧'),node('p',stored.last_conflict.reason),node('blockquote',stored.last_conflict.original),node('p',stored.last_conflict.material));
+      const verify=node('button','帮我核实'); verify.type='button';verify.onclick=()=>draftVerification(stored.last_conflict.original,stored.last_conflict.material);
+      held.append(verify); card.append(held);
+    }
     if (source) {
       const original = node('details');
       original.append(node('summary', '导入原文 · ' + (source.name || '粘贴文本') + (source.total > 1 ? ' · '+source.part+'/'+source.total : '')),

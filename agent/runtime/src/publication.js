@@ -36,7 +36,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
     const approval = await env.DB.prepare(`SELECT a.*,j.version AS job_version,j.status AS job_status,
       (EXISTS(SELECT 1 FROM proposal_versions p WHERE p.proposal_id=? AND p.owner_id=? AND p.proposal_version=? AND p.patch_digest=?)
        AND NOT EXISTS(SELECT 1 FROM proposal_versions p WHERE p.proposal_id=? AND p.owner_id=? AND p.proposal_version>?)
-       AND EXISTS(SELECT 1 FROM knowledge_candidates k WHERE k.id=? AND k.owner_id=? AND k.version=? AND k.status='ready')
+       AND EXISTS(SELECT 1 FROM knowledge_candidates k WHERE k.id=? AND k.owner_id=? AND k.version=? AND k.status='ready' AND COALESCE(json_extract(k.placement_json,'$.held_through_version'),0)<a.proposal_version)
        AND EXISTS(SELECT 1 FROM runtime_sync s WHERE s.id=1 AND s.repo_head=? AND s.published_revision=? AND s.checked_at>=? AND s.error_code IS NULL AND s.lock_token IS NULL)
        AND EXISTS(SELECT 1 FROM knowledge_snapshots s WHERE s.status='active' AND s.revision=? AND s.contract_digest=?)) AS basis_current
       FROM jobs j LEFT JOIN approvals a ON a.id=j.approval_id AND a.owner_id=j.owner_id
@@ -246,8 +246,8 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
         // temporary rows are created and removed inside this same transaction.
         env.DB.prepare("INSERT INTO runtime_requests(id,owner_id,session_id,input_digest,status,created_at,updated_at) VALUES(?,?,?,?,'completed',?,?)")
           .bind(jobId, owner, candidate.session_id, key, now, now),
-        env.DB.prepare("INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM knowledge_candidates WHERE id=? AND owner_id=? AND version=? AND status='ready') AND NOT EXISTS(SELECT 1 FROM proposal_versions WHERE proposal_id=? AND owner_id=? AND proposal_version>?) AND EXISTS(SELECT 1 FROM runtime_sync WHERE id=1 AND repo_head=? AND published_revision=? AND error_code IS NULL AND lock_token IS NULL) AND (SELECT COUNT(*) FROM jobs WHERE owner_id=? AND kind='publish' AND created_at>=?)<10 THEN 1 ELSE 0 END")
-          .bind(jobId, candidate.id, owner, detail.review.candidate_version, id, owner, body.version, proposal.base_commit, proposal.base_commit, owner, now - 86400),
+        env.DB.prepare("INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM knowledge_candidates WHERE id=? AND owner_id=? AND version=? AND status='ready' AND COALESCE(json_extract(placement_json,'$.held_through_version'),0)<?) AND NOT EXISTS(SELECT 1 FROM proposal_versions WHERE proposal_id=? AND owner_id=? AND proposal_version>?) AND EXISTS(SELECT 1 FROM runtime_sync WHERE id=1 AND repo_head=? AND published_revision=? AND error_code IS NULL AND lock_token IS NULL) AND (SELECT COUNT(*) FROM jobs WHERE owner_id=? AND kind='publish' AND created_at>=?)<10 THEN 1 ELSE 0 END")
+          .bind(jobId, candidate.id, owner, detail.review.candidate_version, body.version, id, owner, body.version, proposal.base_commit, proposal.base_commit, owner, now - 86400),
         env.DB.prepare("INSERT INTO approvals(id,proposal_id,proposal_version,owner_id,patch_digest,base_commit,contract_digest,release_scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .bind(approvalId, id, body.version, owner, proposal.patch_digest, proposal.base_commit, proposal.contract_digest, proposal.publication.release_scope, now, now + (proposal.publication.release_scope === 'merge_and_deploy' ? 3600 : 900)),
         env.DB.prepare("INSERT INTO jobs(id,owner_id,kind,approval_id,idempotency_key,execution_id,status,milestone,input_json,result_json,created_at,updated_at) VALUES(?,?,'publish',?,?,?,'queued','approved',?,?,?,?)")

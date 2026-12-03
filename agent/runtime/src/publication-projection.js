@@ -54,7 +54,7 @@ export async function publicProjection(detail, snapshot) {
   const branch = 'orbit/content-' + (await sha256(canonical(receipt) + proposal.patch_digest)).slice(0, 32);
   const projection = {repository: PUBLIC_REPOSITORY, base_commit: proposal.base_commit, branch,
     title: (correcting ? '知识纠错：' : '知识增补：') + article.title,
-    body: (correcting ? '修订经本人审阅的一处正文。' : '为现有文章补充经本人审阅的知识内容。') + '\n\n- `' + file.path +
+    body: (correcting ? '修订经本人审阅的一处正文。' : '为现有文章补充经本人审阅的知识内容。\n\n本 PR 仅包含下列文件的正文增补：') + '\n\n- `' + file.path +
       '`\n\n结构、内容、构建与渲染检查由 GitHub CI 执行。' + (proposal.publication.release_scope === 'merge_and_deploy' ? '本人已授权此准确版本在检查通过后合并发布。' : '本次仅创建 PR，合并发布需要另行确认。'),
     commit_message: 'Atlas knowledge update\n\nAtlas-Publication: ' + canonical(receipt),
     file: {path: file.path, before_sha256: receipt.before_sha256, after_sha256: receipt.after_sha256, after_utf8: file.after_utf8}};
