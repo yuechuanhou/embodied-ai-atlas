@@ -38,7 +38,11 @@ export function createDocumentImport({get, api, onImported, isBusy}) {
       const finish=(callback,value)=>{clearTimeout(timer); worker.terminate(); cancelPdf=null; callback(value);};
       const timer=setTimeout(()=>finish(reject,Error('document_file_invalid')),45000);
       cancelPdf=()=>finish(reject,Error('cancelled'));
-      worker.onmessage=e=>e.data.error ? finish(reject,Error(e.data.error)) : finish(resolve,e.data.value);
+      worker.onmessage=({data})=>{
+        if(data?.type !== 'document-result')return;
+        if(data.error)finish(reject,Error(data.error));
+        else finish(resolve,data.value);
+      };
       worker.onerror=()=>finish(reject,Error('document_file_invalid'));
       worker.postMessage(bytes,[bytes.buffer]);
     });

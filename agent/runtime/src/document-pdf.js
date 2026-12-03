@@ -3,7 +3,7 @@ import {DOCUMENT_BYTE_LIMIT, DOCUMENT_CHAR_LIMIT} from './document-limits.js';
 
 export async function extractPdf(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length > DOCUMENT_BYTE_LIMIT) throw Error('document_file_limit');
-  const task = getDocument({data:bytes, useWasm:false, useWorkerFetch:false, isEvalSupported:false, disableFontFace:true, verbosity:0});
+  const task = getDocument({data:bytes, useWasm:false, useWorkerFetch:false, disableWorkerRendering:true, isOffscreenCanvasSupported:false, isImageDecoderSupported:false, isEvalSupported:false, disableFontFace:true, verbosity:0});
   try {
     const doc = await task.promise;
     if (doc.numPages > 250) throw Error('document_page_limit');
