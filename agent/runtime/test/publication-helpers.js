@@ -28,8 +28,14 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       if (path.startsWith('/contents/')) {
         const name = path.split('?')[0].slice('/contents/'.length), revision = new URL('https://fixture.test' + path).searchParams.get('ref');
         const article = world.snapshot.articles.find(a => 'content/' + a.file === name);
-        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, syncedHead, mergeSha].includes(revision) ? file : article.markdown).toString('base64')});
+        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, syncedHead, mergeSha].includes(revision) ? file : article.markdown).toString('base64'),
+          ...(revision === mergeSha ? world.publication.mergeFile : {})});
       }
+      if (path === '/git/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: mergeBase}, {sha: currentHead}],
+        tree: {sha: blob}, ...world.publication.mergeCommit});
+      if (path === '/git/commits/' + currentHead) return value({sha: currentHead, tree: {sha: blob}});
+      if (path === '/compare/' + mergeSha + '...' + world.main) return value({status: 'ahead',
+        base_commit: {sha: mergeSha}, merge_base_commit: {sha: mergeSha}, ...world.publication.ancestry});
       if (path === '/compare/' + base + '...' + world.main) return value({status: 'ahead', files: world.publication.maintenanceFiles || [{filename: 'agent/publication_gate.py'}]});
       if (path === '/compare/' + mergeBase + '...' + syncedHead) return value({files: [{filename: world.publication.filePath, status: 'modified'}]});
       if (path === '/commits/' + syncedHead) return value({sha: syncedHead, parents: [{sha: head}, {sha: mergeBase}]});

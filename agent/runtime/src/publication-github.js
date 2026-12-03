@@ -23,7 +23,7 @@ export function createPublicationGitHub(fetchImpl = fetch) {
     let response;
     try {response = await fetchImpl('https://api.github.com' + path, {method, redirect: 'manual', signal: AbortSignal.timeout(12000),
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10',
-        'User-Agent': 'Orbit-Atlas-publication', ...(body ? {'Content-Type': 'application/json'} : {})}, ...(body ? {body: JSON.stringify(body)} : {})});}
+        'User-Agent': 'Orbit-Atlas-publication', ...(method === 'GET' ? {'Cache-Control': 'no-cache'} : {}), ...(body ? {'Content-Type': 'application/json'} : {})}, ...(body ? {body: JSON.stringify(body)} : {})});}
     catch {throw new ApiError(503, method === 'GET' ? 'publication_github_unavailable' : 'publication_outcome_unknown');}
     if (missing && response.status === 404) return null;
     requireValue(response.ok, 503, method === 'GET' ? 'publication_github_unavailable' : 'publication_write_rejected');
@@ -78,19 +78,31 @@ export function createPublicationGitHub(fetchImpl = fetch) {
       async function merged(p, saved) {
         const pr = await api('/pulls/' + saved.number), view = verifyPR(pr, p, saved.head);
         if (!view.merged) return null;
-        requireValue(hex40(pr.merge_commit_sha), 409, 'publication_merge_mismatch');
-        const commit = await api('/commits/' + pr.merge_commit_sha);
+        requireValue(hex40(pr.merge_commit_sha), 409, 'publication_merge_revision_invalid');
+        // Fixed Git objects identify the entire tree without relying on rendered merge diffs.
+        const commit = await api('/git/commits/' + pr.merge_commit_sha);
         requireValue(commit.sha === pr.merge_commit_sha && commit.parents?.length === 2 &&
-          commit.parents[0].sha === p.base_commit && commit.parents[1].sha === saved.head &&
-          commit.files?.length === 1 && commit.files[0].filename === p.file.path && commit.files[0].status === 'modified', 409, 'publication_merge_mismatch');
+          commit.parents[0].sha === p.base_commit && commit.parents[1].sha === saved.head,
+          409, 'publication_merge_parents_mismatch');
+        const head = await api('/git/commits/' + saved.head);
+        requireValue(head.sha === saved.head && hex40(head.tree?.sha) && commit.tree?.sha === head.tree.sha,
+          409, 'publication_merge_tree_mismatch');
+        await verifyHead(p, saved.head);
         const file = await api('/contents/' + p.file.path + '?ref=' + pr.merge_commit_sha);
         requireValue(file.type === 'file' && file.path === p.file.path && file.encoding === 'base64' && typeof file.content === 'string' &&
-          await sha256(decode(file.content)) === p.file.after_sha256, 409, 'publication_merge_mismatch');
+          await sha256(decode(file.content)) === p.file.after_sha256, 409, 'publication_merge_content_mismatch');
         return pr.merge_commit_sha;
       }
       return {
         async main() {const r = await api('/branches/main'); requireValue(hex40(r.commit?.sha), 503, 'publication_github_unavailable'); return r.commit.sha;},
         branch,
+        async containsRevision(mergedRevision, publishedRevision) {
+          requireValue(hex40(mergedRevision) && hex40(publishedRevision), 409, 'publication_merge_revision_invalid');
+          if (mergedRevision === publishedRevision) return true;
+          const comparison = await api('/compare/' + mergedRevision + '...' + publishedRevision);
+          return comparison.status === 'ahead' && comparison.base_commit?.sha === mergedRevision &&
+            comparison.merge_base_commit?.sha === mergedRevision;
+        },
         async before(p) {
           const file = await api('/contents/' + p.file.path + '?ref=' + p.base_commit);
           requireValue(file.type === 'file' && file.path === p.file.path && hex40(file.sha) && file.encoding === 'base64' &&

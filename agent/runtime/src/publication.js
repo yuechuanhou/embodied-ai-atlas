@@ -86,11 +86,17 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
   async function deployment(env, row) {
     const snapshot = await synchronize(env, true), sync = await syncRow(env.DB), revision = row.result.merge_sha;
     if (sync.error_code) return {row, state: 'deploying'};
-    if (sync.repo_head !== revision) return {row, state: 'deployment_changed'};
-    if (snapshot?.revision !== revision || sync.published_revision !== revision) return {row, state: 'deploying'};
+    if (!snapshot || snapshot.revision !== sync.repo_head || sync.published_revision !== sync.repo_head)
+      return {row, state: 'deploying'};
+    if (snapshot.revision !== revision) {
+      const config = publicationConfiguration(env);
+      if (!config || row.input.configuration_digest !== await sha256(canonical(config))) return {row, state: 'configuration_changed'};
+      const api = await github.connect(env, config);
+      if (!await api.containsRevision(revision, snapshot.revision)) return {row, state: 'deployment_changed'};
+    }
     const target = snapshot.articles.find(a => 'content/' + a.file === row.input.public.file.path);
     requireValue(target?.content_digest === row.input.public.file.after_sha256, 409, 'publication_index_mismatch');
-    row = await save(env.DB, row, {...row.result, phase: 'indexed'}, {status: 'succeeded', milestone: 'indexed'});
+    row = await save(env.DB, row, {...row.result, phase: 'indexed', published_revision: snapshot.revision}, {status: 'succeeded', milestone: 'indexed'});
     return {row, state: 'published'};
   }
   async function release(env, c, initial, api) {
@@ -151,7 +157,12 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
         return {row, state: pr.checks};
       }
       return {row, state: row.error_code || (row.status === 'running' ? 'outcome_unknown' : 'awaiting_resume')};
-    } catch (error) {return {row, state: error instanceof ApiError ? error.code : 'publication_github_unavailable'};}
+    } catch (error) {
+      const state = error instanceof ApiError ? error.code : 'publication_github_unavailable';
+      if (row.result.pending_action === 'merge' || row.result.phase === 'merged')
+        row = await save(env.DB, row, row.result, {status: 'blocked', error: state}).catch(() => row);
+      return {row, state};
+    }
   }
   async function read(env, owner, id, version, {force = false, refreshRemote = true} = {}) {
     const {snapshot, detail} = await context(env, owner, id, version, force);
@@ -181,9 +192,9 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       const a = await env.DB.prepare('SELECT expires_at,revoked_at FROM approvals WHERE id=? AND owner_id=?').bind(row.approval_id, owner).first();
       resumable = !!a && a.revoked_at === null && a.expires_at > epoch();
     }
-    return {enabled: !!config, status: state, stale: detail.stale && !renewal, preview, renewal,
+    return {enabled: !!config, status: state, stale: detail.stale && !renewal && !['published','deploying'].includes(state), preview, renewal,
       binding: binding(detail.proposal), release_scope: detail.proposal.publication.release_scope, resume_available: resumable, merge_available: false,
-      ...(row ? {merge_revision: row.result.merge_sha || null, job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
+      ...(row ? {merge_revision: row.result.merge_sha || null, published_revision: row.result.published_revision || null, job_id: row.id, phase: row.result.phase, pr: row.result.pr || null, error_code: row.error_code} : {})};
   }
   async function start(env, owner, id, body) {
     const fields = ['version','patch_digest','public_digest','technical_reviewed','editorial_reviewed','content_confirmed','public_scope_confirmed','resume','release_scope'];
@@ -238,8 +249,9 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
   }
   async function scheduled(env) {
     const c = publicationConfiguration(env); if (!c) return;
-    // One bounded job per tick. Legacy open_pr jobs never enter this route.
-    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR (EXISTS (SELECT 1 FROM approvals a WHERE a.id=jobs.approval_id AND a.owner_id=jobs.owner_id AND a.revoked_at IS NULL AND a.expires_at>?) AND (error_code IS NULL OR error_code='publication_merge_not_ready') AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
+    // Pending/finished merges only reconcile reads, even after approval expiration.
+    // No GitHub write is replayed. Legacy open_pr tasks remain excluded.
+    const row = await env.DB.prepare("SELECT * FROM jobs WHERE kind='publish' AND json_extract(input_json,'$.release_scope')='merge_and_deploy' AND (json_extract(result_json,'$.phase')='merged' OR json_extract(result_json,'$.pending_action')='merge' OR (EXISTS (SELECT 1 FROM approvals a WHERE a.id=jobs.approval_id AND a.owner_id=jobs.owner_id AND a.revoked_at IS NULL AND a.expires_at>?) AND (error_code IS NULL OR error_code='publication_merge_not_ready') AND milestone!='indexed')) ORDER BY updated_at,id LIMIT 1")
       .bind(epoch()).first();
     if (row) await refresh(env, c, parse(row));
   }
