@@ -55,9 +55,15 @@ export function createPublicationGitHub(fetchImpl = fetch) {
   return {
     async connect(env, c) {
       const api = await client(env, c);
+      // Commit-addressed objects are immutable. Reuse their verification only
+      // within this connection; live refs, PR state and CI are always reread.
+      const verifiedHeads = new Set();
       async function branch(name) {const r = await api('/git/ref/heads/' + name, 'GET', undefined, true); return r?.object?.sha || null;}
       async function verifyHead(p, head) {
         requireValue(hex40(head) && head !== p.base_commit, 409, 'publication_head_mismatch');
+        const key = canonical({head, base: p.base_commit, parent: p.sync_parent || null, message: p.commit_message,
+          files: publicationFiles(p).map(({path,before_sha256,after_sha256}) => ({path,before_sha256,after_sha256}))});
+        if (verifiedHeads.has(key)) return;
         const commit = await api('/commits/' + head);
         if (p.sync_parent) {
           requireValue(commit.sha === head && commit.parents?.length === 2 && commit.parents[0].sha === p.sync_parent &&
@@ -68,6 +74,7 @@ export function createPublicationGitHub(fetchImpl = fetch) {
         } else requireValue(commit.sha === head && commit.parents?.length === 1 && commit.parents[0].sha === p.base_commit &&
           commit.commit?.message === p.commit_message && exactChanges(commit.files, p), 409, 'publication_head_mismatch');
         for (const expected of publicationFiles(p)) await verifyFile(expected, head, 'publication_head_mismatch');
+        verifiedHeads.add(key);
       }
       function exactChanges(files, p) {
         const expected = publicationFiles(p);

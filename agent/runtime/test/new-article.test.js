@@ -29,7 +29,9 @@ test('automatic new-article preparation binds one canonical article and only add
 
 test('one confirmation publishes all new-article files in one commit and verifies the deployed registrations', async t => {
   const h = await automatic(t);
+  let requests = h.world.httpCalls;
   const start = await h.start(); assert.equal(start.data.status,'pending',JSON.stringify(start.data));
+  assert(h.world.httpCalls - requests <= 45, 'new article creation must leave headroom below the 50 external subrequest limit');
   assert.equal(h.world.publication.writes.filter(w=>w.path==='/git/commits').length,1);
   assert.equal(h.world.publication.writes.filter(w=>w.method==='PATCH').length,1);
   assert.equal(h.world.publication.writes.filter(w=>w.path==='/pulls').length,1);
@@ -37,12 +39,28 @@ test('one confirmation publishes all new-article files in one commit and verifie
   assert.equal(tree.tree.length,h.preview.preview.files.length);
   assert(tree.tree.every(f=>f.mode==='100644'&&f.type==='blob'));
   h.world.publication.checks='success';
+  requests = h.world.httpCalls;
   assert.equal((await h.read()).data.status,'deploying');
+  assert(h.world.httpCalls - requests <= 45, 'verified merge must leave subrequest headroom');
   h.deploy();
   const final = await h.read(); assert.equal(final.data.status,'published',JSON.stringify(final.data));
   const writes = h.world.publication.writes.length;
   await h.read(); assert.equal(h.world.publication.writes.length,writes);
   assert.equal(h.world.modelCalls.length,1);
+});
+
+for (const changed of ['approval','candidate']) test('a changed '+changed+' stops the remaining atomic publication writes', async t => {
+  const h = await automatic(t);
+  h.world.publication.beforeWrite = async path => {
+    if (path !== '/git/blobs') return;
+    if (changed === 'approval') await h.db.prepare('UPDATE approvals SET revoked_at=1').run();
+    else await h.db.prepare('UPDATE knowledge_candidates SET version=version+1').run();
+  };
+  await h.start();
+  assert.equal(h.world.publication.writes.filter(w=>w.path==='/git/blobs').length,1);
+  assert(!h.world.publication.writes.some(w=>w.path==='/git/trees'||w.path==='/pulls'||w.method==='PATCH'));
+  assert.equal((await h.db.prepare('SELECT error_code FROM jobs').first()).error_code,
+    changed === 'approval' ? 'publication_approval_expired' : 'publication_basis_changed');
 });
 
 test('lost atomic branch-update responses recover the exact tree without making a second commit', async t => {

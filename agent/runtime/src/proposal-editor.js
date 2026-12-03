@@ -55,8 +55,10 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce}) {
       node('p', review.reason), node('p', '归属：' + (review.primary_domain_title || review.primary_domain)),
       node('p', isNew ? '原始私人笔记已保留；以下是拟发布的新文章。' : '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
     if (isNew) {
-      for (const edge of review.new_article.relations) content.append(node('p', '关联：' + edge.type + ' → ' + edge.target + ' · ' + edge.reason));
-      for (const view of review.new_article.views) content.append(node('p', '入口：' + view.id + ' · ' + view.reason));
+      const links = node('details'); links.append(node('summary', '关联与入口（沿用现有体系）'));
+      for (const edge of review.new_article.relations) links.append(node('p', '关联：' + edge.reason));
+      for (const view of review.new_article.views) links.append(node('p', '入口：' + view.reason));
+      if (review.new_article.relations.length || review.new_article.views.length) content.append(links);
     }
     const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '整理说明与参考资料（选看）'), node('p', review.editorial_notes));
     for (const evidence of proposal.evidence) notes.append(node('p', evidence.kind + ' · 本人核对记录：' + evidence.reference), node('p', '支持范围：' + evidence.supports.join('；')));
