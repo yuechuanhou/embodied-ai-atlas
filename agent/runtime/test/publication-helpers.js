@@ -6,6 +6,13 @@ import {harness, hash} from './helpers.js';
 const keys = await generateKeyPair('RS256', {extractable: true});
 const privateKey = await exportPKCS8(keys.privateKey);
 export const config = {enabled: true, repository: 'yuechuanhou/embodied-ai-atlas', repository_id: '1464728578', owner_id: '115120514', app_id: '4001', installation_id: '4002'};
+function apiVersion(options) {
+  const headers = options.headers;
+  // Undici can expose raw alternating names/values or a HeadersInit object.
+  const pairs = Array.isArray(headers) && typeof headers[0] === 'string'
+    ? Array.from({length: headers.length / 2}, (_, i) => [headers[2 * i], headers[2 * i + 1]]) : headers;
+  return new Headers(pairs).get('x-github-api-version');
+}
 export async function publicationFixture(t, bindings = {}, change = {}) {
   const prefix = '/repos/' + config.repository, base = 'a'.repeat(40), head = 'c'.repeat(40), blob = 'd'.repeat(40);
   const writes = [], reads = [], mergeSha = 'f'.repeat(40);
@@ -20,10 +27,15 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       reads.push({path: options.path, body: options.body, body_type: typeof options.body, body_class: options.body?.constructor?.name}); return value({token: 'synthetic-publication-token', expires_at: new Date(Date.now() + 3600000).toISOString()});
     }).persist();
     mock.get('https://api.github.com').intercept({method: 'GET', path: prefix}).reply(() => value({full_name: config.repository, private: false, id: Number(config.repository_id), owner: {id: Number(config.owner_id)}, default_branch: 'main', ...world.publication.repository})).persist();
-    const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
-      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: mergeBase, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
+    const pull = options => {
+      const result = {number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
+        head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: mergeBase, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull};
+      // Match the real breaking change instead of always supplying the old field.
+      if (apiVersion(options) === '2026-03-10') delete result.merge_commit_sha;
+      return result;
+    };
     world.githubRead = options => {
-      const path = options.path.slice(prefix.length); reads.push({path});
+      const path = options.path.slice(prefix.length); reads.push({path, api_version: apiVersion(options)});
       if (path.startsWith('/git/ref/heads/')) return branch ? value({object: {sha: file ? currentHead : base}}) : {statusCode: 404, data: '{}'};
       if (path.startsWith('/contents/')) {
         const name = path.split('?')[0].slice('/contents/'.length), revision = new URL('https://fixture.test' + path).searchParams.get('ref');
@@ -41,8 +53,8 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       if (path === '/commits/' + syncedHead) return value({sha: syncedHead, parents: [{sha: head}, {sha: mergeBase}]});
       if (path === '/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: mergeBase}, {sha: currentHead}], files: [{filename: world.publication.filePath, status: 'modified'}]});
       if (path === '/commits/' + head) return value({sha: head, parents: [{sha: base}], commit: {message}, files: [{filename: world.publication.filePath, status: 'modified'}], ...world.publication.commit});
-      if (path.startsWith('/pulls?')) return value(pr ? [pull()] : []);
-      if (path === '/pulls/41') return value(pull());
+      if (path.startsWith('/pulls?')) return value(pr ? [pull(options)] : []);
+      if (path === '/pulls/41') return value(pull(options));
       if (path.startsWith('/actions/runs?event=pull_request')) return value({total_count: 1, workflow_runs: [{id: 9001, event: 'pull_request', path: '.github/workflows/check.yml',
         head_sha: currentHead, head_branch: branch, head_repository: {id: Number(config.repository_id)}, pull_requests: [{number: 41}],
         status: world.publication.checks === 'pending' ? 'in_progress' : 'completed', conclusion: world.publication.checks === 'failed' ? 'failure' : 'success', ...world.publication.run}]});
@@ -62,7 +74,7 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
           world.publication.filePath = path.slice('/contents/'.length); result = {commit: {sha: head}};}
         else if (path === '/pulls/41/update-branch') {assert.equal(body.expected_head_sha, currentHead); mergeBase = world.main; currentHead = syncedHead; result = {message: 'Updating'};}
         else if (path === '/pulls/41/merge') {assert.deepEqual(body, {sha: currentHead, merge_method: 'merge'}); pr = {...pr, merged: true, state: 'closed', merge_commit_sha: mergeSha}; world.main = mergeSha; result = {merged: true, sha: mergeSha};}
-        else if (path === '/pulls') {assert.equal(body.head, branch); assert.equal(body.base, 'main'); pr = {title: body.title, body: body.body}; result = pull();}
+        else if (path === '/pulls') {assert.equal(body.head, branch); assert.equal(body.base, 'main'); pr = {title: body.title, body: body.body}; result = pull(options);}
         else assert.fail('unexpected GitHub mutation');
         if (s.loseAt === path) return '{';
         if (s.changeMainAt === path) world.main = 'e'.repeat(40);
