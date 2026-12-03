@@ -21,15 +21,21 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
     }).persist();
     mock.get('https://api.github.com').intercept({method: 'GET', path: prefix}).reply(() => value({full_name: config.repository, private: false, id: Number(config.repository_id), owner: {id: Number(config.owner_id)}, default_branch: 'main', ...world.publication.repository})).persist();
     const pull = () => ({number: 41, html_url: 'https://github.com/' + config.repository + '/pull/41', state: 'open', merged: false, draft: false, mergeable: true, mergeable_state: 'clean',
-      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: world.main, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
+      head: {sha: currentHead, ref: branch, repo: {id: Number(config.repository_id)}}, base: {ref: 'main', sha: mergeBase, repo: {id: Number(config.repository_id)}}, ...pr, ...world.publication.pull});
     world.githubRead = options => {
       const path = options.path.slice(prefix.length); reads.push({path});
       if (path.startsWith('/git/ref/heads/')) return branch ? value({object: {sha: file ? currentHead : base}}) : {statusCode: 404, data: '{}'};
       if (path.startsWith('/contents/')) {
         const name = path.split('?')[0].slice('/contents/'.length), revision = new URL('https://fixture.test' + path).searchParams.get('ref');
         const article = world.snapshot.articles.find(a => 'content/' + a.file === name);
-        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, syncedHead, mergeSha].includes(revision) ? file : article.markdown).toString('base64')});
+        return value({type: 'file', path: name, sha: blob, encoding: 'base64', content: Buffer.from([head, syncedHead, mergeSha].includes(revision) ? file : article.markdown).toString('base64'),
+          ...(revision === mergeSha ? world.publication.mergeFile : {})});
       }
+      if (path === '/git/commits/' + mergeSha) return value({sha: mergeSha, parents: [{sha: mergeBase}, {sha: currentHead}],
+        tree: {sha: blob}, ...world.publication.mergeCommit});
+      if (path === '/git/commits/' + currentHead) return value({sha: currentHead, tree: {sha: blob}});
+      if (path === '/compare/' + mergeSha + '...' + world.main) return value({status: 'ahead',
+        base_commit: {sha: mergeSha}, merge_base_commit: {sha: mergeSha}, ...world.publication.ancestry});
       if (path === '/compare/' + base + '...' + world.main) return value({status: 'ahead', files: world.publication.maintenanceFiles || [{filename: 'agent/publication_gate.py'}]});
       if (path === '/compare/' + mergeBase + '...' + syncedHead) return value({files: [{filename: world.publication.filePath, status: 'modified'}]});
       if (path === '/commits/' + syncedHead) return value({sha: syncedHead, parents: [{sha: head}, {sha: mergeBase}]});
