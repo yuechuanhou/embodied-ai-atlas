@@ -61,3 +61,24 @@ Sensors → VIO/Odometry → Local Motion Estimate
 ```
 
 这些状态估计结果会进一步影响 [TF Tree](?page=geometry-and-frames) 和 [机器人数据采集](?page=data-pipeline)。
+
+## 相机–IMU 标定参数：Kalibr 的空间与时间约定
+
+相机与 IMU 的融合（如上文 VIO）既依赖二者之间的空间外参，也依赖两路时间戳的对齐。Kalibr 在相机配置中把这两类量分开保存：
+
+| 字段 | 含义 | 单位/形式 |
+|---|---|---|
+| `T_cam_imu` | 将 IMU 坐标系中的点变换到相机坐标系的变换（即 IMU 到相机的外参） | 4×4 齐次变换 |
+| `timeshift_cam_imu` | 相机与 IMU 时间戳之间的偏移 | 秒 |
+
+时间偏移的符号约定为：
+
+```text
+t_imu = t_cam + timeshift_cam_imu
+```
+
+即相机时间戳加上该偏移后，才对应 IMU 时钟下的同一时刻。使用其他工具链的标定结果时，应先确认其偏移的方向与符号是否采用同一约定，避免把偏移的正负号用反。
+
+适用范围：以上仅说明 Kalibr 配置字段的定义，不说明偏移的估计方法或其他软件的约定。
+
+来源：[Kalibr 官方 YAML 格式说明](https://github.com/ethz-asl/kalibr/wiki/yaml-formats)
