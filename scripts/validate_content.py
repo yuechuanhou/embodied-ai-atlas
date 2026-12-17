@@ -30,8 +30,9 @@ def check_unique(vals, label):
 
 check_unique(ids, "article IDs")
 check_unique(section_ids, "domain IDs")
+# These are still the write-time IDs accepted by Orbit and historic domain URLs.
 if sum(not s.get("auxiliary") for s in domains) != 9:
-    errors.append("Expected nine canonical domains")
+    errors.append("Expected nine legacy domains")
 stages = architecture["lifecycle"]
 loops = architecture["loops"]
 contexts = architecture["contexts"]
@@ -163,8 +164,63 @@ for anchor in anchors:
         errors.append(f"Unresolved stable anchor: {anchor}")
     if not anchor['id'] or re.search(r'[\s<>"\']', anchor['id']):
         errors.append(f"Invalid stable anchor: {anchor['id']}")
+
+
+def validate_reading_domains(views):
+    """Allow multiple views of an article while resolving every destination exactly."""
+    expected = {"math", "computing", "data", "ai", "robotics", "systems-eng"}
+    if not isinstance(views, list) or not all(
+        isinstance(d, dict) and isinstance(d.get("id"), str) for d in views
+    ):
+        errors.append("Expected a list of reading domains")
+        return
+    view_ids = [d["id"] for d in views]
+    check_unique(view_ids, "reading domain IDs")
+    if set(view_ids) != expected:
+        errors.append("Expected the six reading domains")
+
+    # Refer to stable IDs, not inferred slugs or heading positions. The anchor
+    # checks above also verify that the registered heading exists exactly once.
+    locations = {(a["article"], a["id"]): a["heading"] for a in anchors}
+    sections = {t["id"]: (t["article"], t.get("heading")) for t in registry["topics"]}
+    for view in views:
+        key = view["id"]
+        for field in ("name", "en", "summary"):
+            if not isinstance(view.get(field), str) or not view[field].strip():
+                errors.append(f"{key}: missing reading domain {field}")
+        if not isinstance(view.get("entries"), list):
+            errors.append(f"{key}: missing reading entries")
+            continue
+        seen = set()
+        for ref in view["entries"]:
+            if not isinstance(ref, dict) or set(ref) - {"article", "anchor", "reason", "topic_id"} or not all(
+                isinstance(ref.get(k), str) and ref[k].strip() for k in ("article", "reason")
+            ):
+                errors.append(f"{key}: reading entry requires an article and reading reason")
+                continue
+            article, anchor = ref["article"], ref.get("anchor")
+            if article in seen:
+                errors.append(f"{key}: duplicate reading entry for {article}")
+            seen.add(article)
+            if article not in known or any(p["id"] == article and p["primary_domain"] in {"industry", "reference"}
+                                           for p in manifest["pages"]):
+                errors.append(f"{key}: unresolved reading target {article}")
+                continue
+            if "anchor" not in ref and "topic_id" not in ref:
+                continue  # New reading routes may open the full article.
+            heading = locations.get((article, anchor)) if isinstance(anchor, str) else None
+            if heading is None:
+                errors.append(f"{key}: unresolved reading target {article}#{anchor}")
+            if "topic_id" in ref and (
+                not isinstance(ref["topic_id"], str) or sections.get(ref["topic_id"]) != (article, heading)
+            ):
+                errors.append(f"{key}: topic does not match reading target {article}#{anchor}")
+
+
+validate_reading_domains(architecture.get("reading_domains"))
 if errors:
     print("FAILED:")
     for error in errors: print(" -", error)
     sys.exit(1)
-print(f"OK: {len(ids)} articles, {len(known_topics)} canonical topics, 6 stages, 3 loops, {len(contexts)} contexts.")
+print(f"OK: {len(ids)} articles, {len(known_topics)} canonical topics, 6 stages, 3 loops, "
+      f"{len(contexts)} contexts, {len(architecture['reading_domains'])} reading domains.")

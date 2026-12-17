@@ -1,4 +1,5 @@
 """Regression checks for content growth, invalid metadata and heading migrations."""
+import copy
 import json
 import os
 import hashlib
@@ -131,6 +132,49 @@ class ContentContracts(unittest.TestCase):
         architecture["loops"][0]["stages"].append(architecture["loops"][0]["stages"][0])
         self.write("content/architecture.json", architecture)
         self.assertIn("stage membership", self.run_script("scripts/validate_content.py", False))
+
+    def test_reading_domains_allow_empty_lists_and_shared_sections(self):
+        architecture = self.read("content/architecture.json")
+        domains = {d["id"]: d for d in architecture["reading_domains"]}
+        # A shared explanation can serve different learning goals in each view.
+        entry = domains["math"]["entries"][0]
+        domains["ai"]["entries"] = [{**entry, "reason": "Read this section from a modeling perspective."}]
+        domains["computing"]["entries"] = []
+        self.write("content/architecture.json", architecture)
+        self.run_script("scripts/validate_content.py")
+
+    def test_reading_domains_require_unique_ids_and_unique_articles_per_domain(self):
+        path = "content/architecture.json"
+        original = self.read(path)
+        cases = (
+            (lambda ds: ds.pop(), "Expected the six reading domains"),
+            (lambda ds: ds.append(ds[0]), "Duplicate reading domain IDs"),
+            (lambda ds: ds[0]["entries"].append(ds[0]["entries"][0]), "duplicate reading entry"),
+        )
+        for mutate, expected in cases:
+            with self.subTest(expected=expected):
+                architecture = copy.deepcopy(original)
+                mutate(architecture["reading_domains"])
+                self.write(path, architecture)
+                self.assertIn(expected, self.run_script("scripts/validate_content.py", False))
+
+    def test_reading_target_requires_exact_canonical_section_and_reason(self):
+        path = "content/architecture.json"
+        architecture = self.read(path)
+        domain = next(d for d in architecture["reading_domains"] if d["id"] == "robotics")
+        target = next(e for e in domain["entries"] if e.get("topic_id") == "ik")
+        original = dict(target)
+        for changes, expected in [
+            ({"anchor": "section-5"}, "unresolved reading target"),
+            ({"article": "sensors-and-estimation"}, "unresolved reading target"),
+            ({"topic_id": "fk"}, "topic does not match reading target"),
+            ({"reason": "  "}, "reading reason"),
+        ]:
+            with self.subTest(changes=changes):
+                # FK exists in the same article as IK, but at a different heading.
+                target.update({**original, **changes})
+                self.write(path, architecture)
+                self.assertIn(expected, self.run_script("scripts/validate_content.py", False))
 
 
 if __name__ == "__main__":

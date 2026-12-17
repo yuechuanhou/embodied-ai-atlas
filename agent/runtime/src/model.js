@@ -24,7 +24,7 @@ export function modelInput({question, selectedText, context, history, sources, c
     'Return exactly JSON with conflict, answer (string), cited_source_ids (array of supplied source_id), candidate (null or object with ' +
     'candidate_id, title, markdown, article_id, primary_domain, organization). IDs and primary_domain may be null; article_id must be null if primary_domain is null. ' +
     'organization has status (fits, unclassified, architecture_review), a concise reason, and advice (null or problem/suggestion/impact strings). ' +
-    'A missing article is a content gap, not evidence that the architecture is wrong. Multiple perspectives can use one Primary Domain and relationships. ' +
+    'A missing article is a content gap, not evidence that the architecture is wrong. When reading_domains are supplied, use their definitions even for empty domains. Multiple reading perspectives can share one article. Keep primary_domain as the existing article’s storage ID from allowed_domains. For new material use an allowed storage ID or null. ' +
     'Use unclassified with null domain when uncertain. Use architecture_review with concrete advice only if this candidate cannot fit without changing architecture. ' +
     'An optional architecture improvement can have advice while status remains fits; do not block valid content for an unrelated suggestion. ' +
     'Keep technical learning text in markdown, and website architecture suggestions separately in organization. All advice is provisional. ' +
@@ -40,6 +40,9 @@ export function modelInput({question, selectedText, context, history, sources, c
   const data = {question, selected_text: selectedText, reading_context: context, history: conversation.history,
     history_coverage: conversation.coverage, sources: sources.map(s => ({...s})),
     existing_candidates: [...candidates], allowed_domains: snapshot.domains.filter(d => !d.auxiliary).map(d => ({id: d.id, name: d.name})),
+    ...(snapshot.architecture?.reading_domains?.length ? {
+      reading_domains: snapshot.architecture.reading_domains.map(({id, en, name, summary}) => ({id, en, name, summary})),
+    } : {}),
     article_catalog: (snapshot.articles || []).slice(0, 100).map(a => ({id: a.id, title: a.title,
       primary_domain: a.primary_domain, url: SITE + '?page=' + encodeURIComponent(a.id)})),
     article_catalog_complete: (snapshot.articles || []).length <= 100,

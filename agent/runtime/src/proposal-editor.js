@@ -2,7 +2,7 @@ import {renderMarkdown} from './markdown.js';
 import {createValidationPanel} from './validation-panel.js';
 import {createPublicationPanel} from './publication-panel.js';
 
-export function createProposalEditor({get, api, isBusy, onBusy, announce, draftVerification}) {
+export function createProposalEditor({get, api, isBusy, onBusy, announce, draftVerification, editReadings}) {
   const dialog = get('proposal-dialog');
   const validationPanel = createValidationPanel({get, api});
   let candidate = null, metadata = null, trigger = null, pending = null, working = false;
@@ -12,6 +12,9 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
     proposal_placement_review_required: '归属尚未明确或需要架构讨论；候选已私有保存，不会强行入库。',
     proposal_existing_article_required: '请重新打开笔记，选择分类并点击整理成稿，由 Orbit 判断追加或新建。',
     invalid_placement_decision: '知识去向判断与已比较内容不一致，请核对材料后重新整理。',
+    invalid_reading_domains: '请回到笔记核对阅读入口，至少保留一个适用领域。',
+    reading_entries_unchanged: '这篇文章已经包含所选入口，无需重复发布。',
+    proposal_reading_target_required: '请回到笔记选择已有技术文章，再调整阅读入口。',
     article_identity_exists: '该文章或知识主题已存在，请沿用现有正式位置。',
     invalid_new_article: '新文章的标题、章节或归属不完整，未保存提案。',
     invalid_new_article_relation: '新文章关联未能对应现有知识，请重新整理。',
@@ -37,6 +40,23 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
   }
   const error = e => {get('proposal-error').textContent = errors[e.message] || '操作未完成，请先核对生成结果，避免重复调用。';};
   function clear() {validationPanel.stop(); publicationPanel.stop(); get('proposal-content').replaceChildren(); get('proposal-export').hidden = true; get('proposal-version').replaceChildren();}
+  function readingRecap(review, summary) {
+    const names = new Map(review.reading_labels.map(d => [d.id, d.name]));
+    const before = review.previous_reading_domains, after = review.reading_domains;
+    const box = node('section', '', 'reading-recap');
+    const operation = {new_article: '新建独立文章', extend_article: '追加已有文章', correct_article: '局部纠错', reading_entries: '仅调整阅读入口'};
+    box.append(node('p', operation[review.operation], 'reading-operation'), node('h3', review.article_title || summary), node('p', review.reason));
+    const list = node('div', '', 'reading-options');
+    list.setAttribute('role', 'group'); list.setAttribute('aria-label', '阅读入口变更');
+    for (const id of after) {
+      const added = !before.includes(id);
+      list.append(node('span', (added ? '新增 · ' : '') + (names.get(id) || id), added ? 'added' : ''));
+    }
+    for (const id of before) if (!after.includes(id)) list.append(node('span', '移除 · ' + (names.get(id) || id), 'removed'));
+    box.append(list);
+    if (review.operation === 'reading_entries') box.append(node('p', '文章正文和原有链接保持不变。本次未调用模型。', 'muted'));
+    return box;
+  }
   async function show(version) {
     const detail = await api('/api/proposals/' + candidate.id + '?version=' + version);
     const {proposal, review, files} = detail;
@@ -45,15 +65,15 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
       const option = node('option', 'v' + v.proposal_version); option.value = String(v.proposal_version); return option;
     }));
     get('proposal-version').value = String(proposal.proposal_version);
-    const usage = metadata?.saved_result?.model_usage;
+    const readingOnly = review.operation === 'reading_entries';
+    get('proposal-generate').hidden = readingOnly;
+    const usage = !readingOnly && metadata?.saved_result?.proposal_version === proposal.proposal_version && metadata.saved_result.model_usage;
     get('proposal-export').hidden = false; get('proposal-export').href = '/api/proposals/' + candidate.id + '/export?version=' + proposal.proposal_version;
     get('proposal-status').textContent = '私人提案 v' + proposal.proposal_version + ' · ' + (detail.stale ? '依据已更新，请查看下方发布状态' : '待校验与审阅');
     const content = get('proposal-content');
-    const usageDetails=node('details'); usageDetails.append(node('summary','本次模型用量'));
-    if (usage) usageDetails.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
-    if(usage)content.append(usageDetails);
     const isNew = review.operation === 'new_article', correcting=review.operation==='correct_article';
-    content.append(node('h3', proposal.summary), node('p', (correcting ? '局部纠错' : isNew ? '新建独立文章' : '追加已有文章') + ' · ' + review.narrative_title),
+    if (review.reading_domains) content.append(readingRecap(review, proposal.summary));
+    else content.append(node('h3', proposal.summary), node('p', (correcting ? '局部纠错' : isNew ? '新建独立文章' : '追加已有文章') + ' · ' + review.narrative_title),
       node('p', review.reason), node('p', '归属：' + (review.primary_domain_title || review.primary_domain)),
       node('p', correcting ? '比较下面两段，确认后发布。' : isNew ? '原始私人笔记已保留；以下是拟发布的新文章。' : '原始私人笔记已保留；以下只展示拟增补的部分。', 'muted'));
     if (isNew) {
@@ -64,7 +84,9 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
     }
     const notes = node('details', '', 'proposal-review'); notes.append(node('summary', '整理说明与参考资料（选看）'), node('p', review.editorial_notes));
     for (const evidence of proposal.evidence) notes.append(node('p', evidence.kind + ' · 本人核对记录：' + evidence.reference), node('p', '支持范围：' + evidence.supports.join('；')));
-    for (const reference of proposal.material_selection?.references || []) notes.append(node('p', reference)); content.append(notes);
+    for (const reference of proposal.material_selection?.references || []) notes.append(node('p', reference));
+    if (usage) notes.append(node('p', usage.status === 'measured' ? '本稿生成用量 ' + usage.total_tokens + ' Token（输入 ' + (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens) + ' · 输出 ' + usage.output_tokens + '）；打开预览与发布不调用模型。' : '本次用量待确认，保守预留 ' + usage.reserved_tokens + ' Token。', 'muted'));
+    if (!readingOnly) content.append(notes);
     for (const file of files) {
       if (file.path.endsWith('.json')) {
         const registry = node('details'); registry.append(node('summary', '登记变更 · ' + file.path),
@@ -86,25 +108,37 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
       const after = node('details'); after.append(node('summary', '完整修改后文件'));
       after.append(node('pre', file.after_utf8, 'proposal-diff')); content.append(after);
     }
-    if(!correcting)content.append(node('p', isNew ? '新正文和所列登记变更将一起发布；分类体系与既有知识身份保持不变。' : '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
+    if(!correcting && !readingOnly)content.append(node('p', isNew ? '新正文和所列登记变更将一起发布；分类体系与既有知识身份保持不变。' : '本版保留原文并补充章节；没有分配新 Topic 或修改关系。确认正文和归类后即可选择发布。', 'proposal-limits'));
     if (detail.validation?.enabled) await validationPanel.show(detail);
     else await publicationPanel.show(detail, content);
     get('proposal-generate').textContent = '重新整理（消耗 Token）'; get('proposal-generate').classList.remove('send');
     return !detail.stale;
   }
-  async function open(item, source, {prepare = false} = {}) {
+  async function open(item, source, {prepare = false, readingOnly = false} = {}) {
     if (isBusy() || working) return;
     candidate = item; trigger = source; metadata = null; pending = null; clear(); get('proposal-error').textContent = '';
     get('proposal-status').textContent = '正在读取已保存的提案…'; get('proposal-generate').textContent = '整理成稿';
+    get('proposal-generate').hidden = readingOnly;
     get('proposal-generate').classList.add('send'); dialog.showModal(); working = true; controls();
     try {
       metadata = await api('/api/candidates/' + candidate.id + '/proposals');
-      if (metadata.saved_result && !metadata.saved_result.proposal_version) await handleResult({...metadata.saved_result, reused: true});
+      if (prepare && metadata.candidate_version !== item.version) {
+        metadata = null;
+        throw Error('candidate_version_changed');
+      }
+      if (readingOnly) get('proposal-status').textContent = '正在核对阅读入口…';
+      else if (metadata.saved_result && !metadata.saved_result.proposal_version) await handleResult({...metadata.saved_result, reused: true});
       else if (metadata.latest) metadata.latest_is_current = await show(metadata.latest);
       else if (!metadata.latest) get('proposal-status').textContent = '准备整理 · 保留原笔记，整理你选择的内容';
     } catch (e) {error(e);}
     finally {working = false; controls(); get('proposal-close').focus();}
-    if (prepare && metadata && !metadata.latest_is_current && !metadata.saved_result) await generate();
+    if (readingOnly && metadata) await generate(true);
+    else if (prepare && metadata?.saved_result?.decision === 'reading_entries') {
+      // A prior entry-only preview does not imply permission to spend tokens.
+      get('proposal-generate').hidden = false;
+      get('proposal-generate').textContent = '整理正文（消耗 Token）';
+    }
+    else if (prepare && metadata && !metadata.latest_is_current && !metadata.saved_result) await generate();
   }
   async function handleResult(result) {
     metadata.saved_result = result;
@@ -116,20 +150,33 @@ export function createProposalEditor({get, api, isBusy, onBusy, announce, draftV
         const verify=node('button','帮我核实'); verify.type='button'; verify.onclick=()=>{dialog.close(); draftVerification(c.original,c.material);};
         panel.append(verify); get('proposal-content').append(panel);
       }
-      if (result.existing_article) {const link = node('a', '查看已有知识：' + result.existing_article.title); link.href = 'https://www.yuechuanhou.com/embodied-ai-atlas/?page=' + encodeURIComponent(result.existing_article.id); link.target = '_blank'; link.rel = 'noopener noreferrer'; get('proposal-content').append(link);}}
+      if (result.existing_article) {
+        const link = node('a', '查看已有知识：' + result.existing_article.title);
+        link.href = 'https://www.yuechuanhou.com/embodied-ai-atlas/?page=' + encodeURIComponent(result.existing_article.id);
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; get('proposal-content').append(link);
+        if (result.decision === 'duplicate' && candidate.placement_view?.reading_domains && editReadings) {
+          const edit = node('button', '调整这篇文章的阅读入口', 'proposal-edit-entries');
+          edit.type = 'button'; edit.onclick = () => {dialog.close(); editReadings(candidate.id, trigger, result.existing_article.id);};
+          get('proposal-content').append(edit);
+        }
+      }
+    }
   }
-  async function generate() {
-    if (working || pending || !metadata) return;
-    pending = {request_id: crypto.randomUUID(), candidate_version: metadata.candidate_version, snapshot_revision: metadata.snapshot_revision, ...(metadata.saved_result || get('proposal-export').hidden === false ? {regenerate: true} : {})};
+  async function generate(readingOnly = false) {
+    if (working || pending || !metadata || !readingOnly && get('proposal-generate').hidden) return;
+    pending = {request_id: crypto.randomUUID(), candidate_version: metadata.candidate_version, snapshot_revision: metadata.snapshot_revision,
+      ...(readingOnly ? {reading_only:true} : metadata.saved_result || !get('proposal-export').hidden ? {regenerate: true} : {})};
     working = true; controls(); get('proposal-error').textContent = '';
     try {await handleResult(await api('/api/candidates/' + candidate.id + '/proposals', 'POST', pending));}
     catch (e) {
       if (['proposal_evidence_required', 'proposal_content_required', 'proposal_placement_review_required', 'proposal_existing_article_required', 'proposal_rules_unavailable', 'proposal_contract_changed',
-        'proposal_sync_required', 'candidate_version_changed', 'proposal_model_required', 'proposal_context_too_large'].includes(e.message)) pending = null;
+        'proposal_sync_required', 'candidate_version_changed', 'proposal_model_required', 'proposal_context_too_large',
+        'invalid_reading_domains', 'reading_entries_unchanged', 'proposal_reading_target_required'].includes(e.message)) pending = null;
+      if (readingOnly) get('proposal-status').textContent = '入口调整尚未完成，未授权公开。';
       error(e);
     } finally {working = false; controls();}
   }
-  get('proposal-generate').onclick = generate;
+  get('proposal-generate').onclick = () => generate();
   get('proposal-check').onclick = async () => {
     if (working || !pending) return; working = true; controls();
     try {

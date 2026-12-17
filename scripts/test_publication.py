@@ -86,18 +86,80 @@ class PublicPublicationTests(unittest.TestCase):
             mutate(files)
         changes = {'content/'+article_id+'.md':'# Synthetic independent mechanism\n\n## Synthetic mechanism\n\nA bounded independent observation and its limits.\n',
                    **{'content/'+name+'.json':json.dumps(value,ensure_ascii=False,indent=2)+'\n' for name,value in files.items()}}
-        receipt = {'schema_version':2,'operation':'new_article','base_commit':self.base,'contract_digest':contract_digest(self.root),
-                   'article_id':article_id,'files':[]}
+        return self.commit_files(2, 'new_article', article_id, changes)
+
+    def commit_files(self, version, operation, article_id, changes, mutate_receipt=None):
+        receipt = {'schema_version': version, 'operation': operation, 'base_commit': self.base,
+                   'contract_digest': contract_digest(self.root), 'article_id': article_id, 'files': []}
         for name, body in changes.items():
             target = self.root / name
             receipt['files'].append({'path':name,'before_sha256':hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else None,
                                      'after_sha256':hashlib.sha256(body.encode()).hexdigest()})
             target.write_text(body,encoding='utf-8',newline='\n')
+        if mutate_receipt:
+            mutate_receipt(receipt)
         self.git('add','.')
         self.git('commit','-qm','Atlas knowledge update\n\nAtlas-Publication: '+canonical_bytes(receipt).decode())
         head = self.git('rev-parse','HEAD').strip()
         self.git('checkout','-q','--detach',self.base)
         return head
+
+    def commit_reading(self, operation='reading_entries', *, body=None, mutate=None, mutate_receipt=None):
+        name = 'content/architecture.json'
+        arch = json.loads((self.root / name).read_text(encoding='utf-8'))
+        domain = next(d for d in arch['reading_domains'] if d['id'] == 'ai')
+        domain['entries'].append({'article': self.article['id'], 'reason': domain['summary']})
+        if mutate:
+            mutate(arch)
+        changes = {} if body is None else {self.path: body}
+        changes[name] = json.dumps(arch, ensure_ascii=False, indent=2) + '\n'
+        return self.commit_files(4, operation, self.article['id'], changes, mutate_receipt)
+
+    def test_reading_receipts_cover_pure_mapping_append_and_correction(self):
+        line = next(s for s in self.before.splitlines() if s.startswith('Encoder '))
+        for operation, body in [
+            ('reading_entries', None),
+            ('extend_article', self.before + '\n## Synthetic extension\n\nA verified increment.\n'),
+            ('correct_article', self.before.replace(line, 'A narrower synthetic claim.')),
+        ]:
+            with self.subTest(operation=operation):
+                head = self.commit_reading(operation, body=body)
+                self.assertGreater(validate_publication(root=self.root, base=self.base, head=head)['articles'], 0)
+
+    def test_reading_receipt_rejects_rewrites_extraneous_files_and_false_bindings(self):
+        for name, options in [
+            ('hidden markdown', {'body': self.before + '\nExtra text.\n'}),
+            ('wrong operation', {'operation': 'correct_article', 'body': self.before + '\nAppended.\n'}),
+            ('non-append', {'operation': 'extend_article', 'body': 'Prefixed\n' + self.before}),
+            ('changed view', {'mutate': lambda a: a['contexts'][0]['articles'].append(self.article['id'])}),
+            ('hidden private data', {'mutate_receipt': lambda r: r['files'][0].update(notes='private')}),
+            ('changed digest', {'mutate_receipt': lambda r: r['files'][0].update(after_sha256='0' * 64)}),
+            ('wrong target', {'mutate_receipt': lambda r: r.update(article_id='data-pipeline')}),
+        ]:
+            with self.subTest(name=name):
+                head = self.commit_reading(**options)
+                with self.assertRaises(ValueError):
+                    validate_publication(root=self.root, base=self.base, head=head)
+
+    def test_synchronized_reading_change_is_exact(self):
+        head = self.commit_reading()
+        self.git('commit', '--allow-empty', '-qm', 'Independent engineering change')
+        base = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', '--detach', head)
+        self.git('merge', '--no-ff', '-qm', 'Synchronize current main', base)
+        synced = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', '--detach', base)
+        self.assertGreater(validate_publication(root=self.root, base=base, head=synced)['articles'], 0)
+
+    def test_new_article_can_add_its_own_whole_article_links_only(self):
+        def add_links(files, target):
+            for domain in files['architecture']['reading_domains'][:2]:
+                domain['entries'].append({'article': target, 'reason': domain['summary']})
+        head = self.commit_new_article(lambda files: add_links(files, 'synthetic-independent-mechanism'))
+        self.assertGreater(validate_publication(root=self.root, base=self.base, head=head)['articles'], 0)
+        head = self.commit_new_article(lambda files: add_links(files, 'data-taxonomy'))
+        with self.assertRaises(ValueError):
+            validate_publication(root=self.root, base=self.base, head=head)
 
     def test_new_article_receipt_builds_all_registrations_as_one_change(self):
         old_count = len(json.loads((self.root/'content/manifest.json').read_text())['pages'])

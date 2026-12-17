@@ -26,7 +26,7 @@ class ChangeContracts(unittest.TestCase):
         path = ROOT / ('content/' + name + '.json')
         value = json.loads(path.read_text())
         mutate(value)
-        self.proposal['file_changes'].append({'path': str(path.relative_to(ROOT)),
+        self.proposal['file_changes'].append({'path': path.relative_to(ROOT).as_posix(),
             'before_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'after_utf8': json.dumps(value, ensure_ascii=False, indent=2)})
 
@@ -52,6 +52,53 @@ class ChangeContracts(unittest.TestCase):
         self.metadata('architecture', lambda value: value['lifecycle'][0]['topics'][0]['articles'].append(
             {'topic': 'vio', 'reason': 'Synthetic view reference to validate a canonical target'}))
         self.check()
+
+    def reading_change(self, mutate, article='sensors-and-estimation'):
+        self.proposal = proposal_fixture()
+        self.proposal['intents'] = [{'kind': 'reading_entries', 'target_id': article, 'reason': 'Synthetic reading view'}]
+        self.proposal['file_changes'] = []
+        self.metadata('architecture', lambda a: mutate({d['id']: d for d in a['reading_domains']}))
+        self.proposal['file_changes'][0]['after_utf8'] += '\n'
+
+    def test_reading_only_update_keeps_article_and_removes_only_one_mapping(self):
+        original = (ROOT / 'content/sensors-and-estimation.md').read_bytes()
+        def change(domains):
+            math = domains['math']
+            math['entries'] = [e for e in math['entries'] if e['article'] != 'sensors-and-estimation']
+            ai = domains['ai']
+            ai['entries'].append({'article': 'sensors-and-estimation', 'reason': ai['summary']})
+        self.reading_change(change)
+        self.assertGreaterEqual(self.check()['articles'], 26)
+        self.assertEqual(original, (ROOT / 'content/sensors-and-estimation.md').read_bytes())
+
+    def test_reading_only_rejects_orphans_foreign_entries_or_arbitrary_link_data(self):
+        def remove_everywhere(ds):
+            for domain in ds.values():
+                domain['entries'] = [e for e in domain['entries'] if e['article'] != 'sensors-and-estimation']
+        def add(ds, **extra):
+            ds['ai']['entries'].append({'article': 'sensors-and-estimation', 'reason': ds['ai']['summary'], **extra})
+        for name, mutate in [
+            ('orphan', remove_everywhere),
+            ('private reason', lambda ds: add(ds, reason='Unreviewed text')),
+            ('invented anchor', lambda ds: add(ds, anchor='new-heading')),
+            ('topic assignment', lambda ds: add(ds, topic_id='vio')),
+            ('duplicate', lambda ds: (add(ds), add(ds))),
+            ('foreign mapping', lambda ds: add(ds, article='file-formats')),
+            ('reorder', lambda ds: ds['math']['entries'].reverse()),
+            ('target rewrite', lambda ds: next(e for e in ds['math']['entries']
+                                               if e['article'] == 'sensors-and-estimation').update(reason='Rewrite')),
+            ('registry change', lambda ds: ds['ai'].update(summary='New definition')),
+            ('no change', lambda ds: None),
+        ]:
+            with self.subTest(name=name):
+                self.reading_change(mutate)
+                with self.assertRaisesRegex(ValueError, 'reading'):
+                    self.check()
+        for article in ('glossary', 'company-pi', 'unknown'):
+            with self.subTest(article=article):
+                self.reading_change(lambda ds: add(ds, article=article), article)
+                with self.assertRaisesRegex(ValueError, 'technical domain'):
+                    self.check()
 
     def test_primary_domain_move_is_not_an_ordinary_content_update(self):
         self.metadata('manifest', lambda value: value['pages'][0].update(primary_domain='data', section='data'))

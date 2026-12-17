@@ -1,5 +1,5 @@
 import {epoch, exactKeys, requireValue, sha256, uid} from './common.js';
-import {search} from './knowledge.js';
+import {classifyReading} from './reading-classification.js';
 import {DOCUMENT_CHAR_LIMIT, documentParts} from './document-limits.js';
 
 export async function importDocument(db, owner, body, snapshot) {
@@ -21,6 +21,9 @@ export async function importDocument(db, owner, body, snapshot) {
   const previous = await existing();
   if (previous) return reused(previous);
   const parts = documentParts(source);
+  // A mechanical split in mid-sentence cannot justify a separate article.
+  const cut = i => i > 0 && i < parts.length && !/[。！？.!?]\s*$/u.test(parts[i-1]) &&
+    !/\n\s*\n|^\s*#/u.test(parts[i-1].slice(-1) + parts[i].slice(0,4));
   const firstLine = value => value.split('\n').find(line=>line.trim())?.replace(/^\s*#+\s*/, '').trim() || '文档';
   const safeTitle = (value, n) => Array.from(value.replace(/[\u0000-\u001f\u007f]/gu, ' ')).slice(0,n).join('').trim();
   const title = safeTitle(firstLine(source), 60), now = epoch();
@@ -29,11 +32,10 @@ export async function importDocument(db, owner, body, snapshot) {
     .bind(id, owner, JSON.stringify(summary), now, now)];
   for (const [i, part] of parts.entries()) {
     const heading = safeTitle(firstLine(part), 65);
-    const hit = search(snapshot, heading + ' ' + part.slice(0,1000), 1)[0];
-    const article = hit && snapshot.articles.find(a=>a.id===hit.article_id);
-    const domain = snapshot.domains.find(d=>!d.auxiliary && d.id===article?.primary_domain);
-    const placement = {primary_domain: domain?.id || null, article_id:null, owner_edited:true,
-      document_source:{text:part, part:i+1, total:parts.length, name:body.name, format:body.format}};
+    const recommendation = classifyReading(snapshot, {title:heading, draft_markdown:part});
+    const placement = {primary_domain:recommendation.primary_domain, article_id:null,
+      document_source:{text:part, part:i+1, total:parts.length, name:body.name, format:body.format,
+        ...((cut(i) || cut(i+1)) ? {incomplete:true} : {})}};
     statements.push(db.prepare(`INSERT INTO knowledge_candidates
       (id,owner_id,session_id,title,dedup_key,status,evidence_status,draft_markdown,placement_json,source_revision,created_at,updated_at)
       VALUES(?,?,?,?,?,'captured','insufficient',?,?,?,?,?)`).bind(uid(), owner, id,

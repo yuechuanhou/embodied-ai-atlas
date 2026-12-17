@@ -3,6 +3,7 @@
 Not authentication, technical fact review or a publisher. The future server supplies
 the trusted checkout/current_head; proposal intents are never used as permission.
 """
+from copy import deepcopy
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -34,7 +35,87 @@ def indexed(items, key):
     return result
 
 
-def check_metadata(before, after):
+def validate_article_edit(operation, before, after):
+    if operation == 'correct_article':
+        validate_paragraph_correction(before, after)
+    else:
+        require(operation == 'extend_article' and len(before) < 500_000 and
+                len(before) < len(after) <= len(before) + 60_000 and after.startswith(before),
+                'Only a bounded exact article append is supported')
+
+
+def validate_paragraph_correction(before, after):
+    require(max(len(before), len(after)) < 500_000, 'Article too large')
+    old, new = (value.decode('utf-8').split('\n') for value in (before, after))
+    require(len(old) == len(new), 'Correction must retain line boundaries')
+    changed = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
+    require(len(changed) == 1, 'Exactly one paragraph must change')
+    i = changed[0]
+    require(0 < i and old.count(old[i]) == 1 and not old[i-1].strip() and
+            (i+1 == len(old) or not old[i+1].strip()), 'Expected a unique standalone paragraph')
+    for line in (old[i], new[i]):
+        require(0 < len(line) <= 2000 and line == line.strip() and
+                not re.search(r'[\x00-\x1f\x7f<>|\[\]\\\x60]', line) and
+                not re.match(r'^(?:[#>*_~!:+-]|\d+[.)]\s)', line), 'Expected plain paragraph text')
+    # Require the same paragraph to render independently in its real Markdown context.
+    import mistune
+    parse = mistune.create_markdown(renderer='ast', plugins=['table'])
+    for lines, line in ((old, old[i]), (new, new[i])):
+        standalone = parse(line)
+        require(len(standalone) == 1 and standalone[0]['type'] == 'paragraph' and
+                standalone[0] in parse('\n'.join(lines)), 'Correction is outside a prose paragraph')
+
+
+def check_reading_update(before, after, changes, target, root):
+    """Reconstruct the only admissible article-to-domain edit from the trusted base."""
+    old, new = before['architecture'], after['architecture']
+    operation, article_id = target or (None, None)
+    changed = old.get('reading_domains') != new.get('reading_domains')
+    require(changed or operation != 'reading_entries', 'No reading entries changed')
+    if not changed:
+        return
+    require(operation in ('reading_entries', 'new_article', 'extend_article', 'correct_article'),
+            'Reading changes must have a single article target')
+    page = next((p for p in after['manifest']['pages'] if p['id'] == article_id), None)
+    require(page and page['primary_domain'] != 'industry' and
+            any(s['id'] == page['primary_domain'] and not s.get('auxiliary') for s in before['manifest']['sections']),
+            'Expected an existing technical domain for reading entries')
+    creating = operation == 'new_article'
+    require(creating == all(p['id'] != article_id for p in before['manifest']['pages']),
+            'Reading change targets a different article')
+    architecture = 'content/architecture.json'
+    markdown = 'content/' + page['file']
+    if creating:
+        require(markdown in changes and changes[markdown]['before_sha256'] is None, 'Missing new article body')
+    else:
+        expected_paths = [architecture] if operation == 'reading_entries' else [markdown, architecture]
+        require(list(changes) == expected_paths, 'Unexpected reading change files')
+        if operation != 'reading_entries':
+            validate_article_edit(operation, (root / markdown).read_bytes(), changes[markdown]['after_utf8'].encode('utf-8'))
+
+    # Keep existing anchors, Topic IDs, reasons, order and every unrelated entry.
+    # A new whole-article link uses only the domain's already public summary.
+    domains = deepcopy(old['reading_domains'])
+    require(len(domains) == len(new['reading_domains']), 'Reading domain registry changed')
+    visible = False
+    for domain, updated in zip(domains, new['reading_domains']):
+        entries = domain['entries']
+        had = any(e['article'] == article_id for e in entries)
+        has = any(e['article'] == article_id for e in updated['entries'])
+        visible |= has
+        if had and not has:
+            domain['entries'] = [e for e in entries if e['article'] != article_id]
+        elif has and not had:
+            entries.append({'article': article_id, 'reason': domain['summary']})
+    require(visible, 'Cannot remove the last reading entry')
+    # New articles can also add their usual stage, loop and context references,
+    # which are checked separately. A v4 edit freezes the rest of the file.
+    expected = {**(new if creating else old), 'reading_domains': domains}
+    require(json.dumps(expected, ensure_ascii=False, indent=2, allow_nan=False) + '\n' ==
+            changes[architecture]['after_utf8'], 'Unexpected reading entry or architecture change')
+
+
+def check_metadata(before, after, changes, target, root):
     old, new = before['manifest'], after['manifest']
     unchanged_except(old, new, {'pages'}, 'Domain/site')
     old_pages, new_pages = (indexed(m['pages'], lambda p: p['id']) for m in (old, new))
@@ -76,7 +157,10 @@ def check_metadata(before, after):
         require(set(focus) <= {'article', 'view', 'heading', 'reason'}, 'Unknown focus field')
 
     # Traverse only the established reference containers. Everything else must match.
-    old, new = json.loads(json.dumps(before['architecture'])), json.loads(json.dumps(after['architecture']))
+    check_reading_update(before, after, changes, target, root)
+    old, new = deepcopy(before['architecture']), deepcopy(after['architecture'])
+    old.pop('reading_domains', None)
+    new.pop('reading_domains', None)
     def containers(architecture):
         return ([topic for stage in architecture['lifecycle'] for topic in stage['topics']] +
                 [step for loop in architecture['loops'] for step in loop['steps']] + architecture['contexts'])
@@ -117,10 +201,12 @@ def validate_change_set(proposal, *, root, current_head, progress=None):
     validate_proposal(proposal)
     require(proposal['base_commit'] == current_head, 'Repository changed; reconfirm')
     require(proposal['contract_digest'] == contract_digest(root), 'Contract changed; reconfirm')
-    return validate_content_changes(proposal['file_changes'], root=root, progress=notify)
+    intents = proposal['intents']
+    target = (intents[0]['kind'], intents[0]['target_id']) if len(intents) == 1 else None
+    return validate_content_changes(proposal['file_changes'], root=root, progress=notify, target=target)
 
 
-def validate_content_changes(file_changes, *, root, progress=None):
+def validate_content_changes(file_changes, *, root, progress=None, target=None, require_reading=False):
     """Shared structural/build checks for private envelopes and approved public diffs.
 
     Caller separately verifies identity/approval or public commit/base bindings.
@@ -143,7 +229,10 @@ def validate_content_changes(file_changes, *, root, progress=None):
         before[name] = json.loads((root / path).read_text(encoding='utf-8'))
         after[name] = json.loads(changes[path]['after_utf8']) if path in changes else before[name]
     try:
-        check_metadata(before, after)
+        if require_reading:
+            require(before['architecture']['reading_domains'] != after['architecture']['reading_domains'],
+                    'No reading entries changed')
+        check_metadata(before, after, changes, target, root)
         files = {p['file'] for p in after['manifest']['pages']}
         require(all(Path(path).name in files for path in changes if path.endswith('.md')), 'Unregistered Markdown file')
     except (KeyError, TypeError) as error:

@@ -8,13 +8,19 @@ export function reviewBasis(placement, snapshot) {
   if (!domain) return null;
   const article = placement.article_id ? snapshot.articles.find(a => a.id === placement.article_id) : null;
   if (placement.article_id && (!article || article.primary_domain !== domain.id || !hex64(article.content_digest))) return null;
-  return {schema_version: 1, contract_digest: snapshot.contract_digest, primary_domain: domain.id,
+  const manual = placement.reading_manual === true;
+  if (manual && (!Array.isArray(placement.reading_domains) || !placement.reading_domains.length ||
+      new Set(placement.reading_domains).size !== placement.reading_domains.length ||
+      !placement.reading_domains.every(id => snapshot.architecture?.reading_domains?.some(d => d.id === id)))) return null;
+  return {schema_version: manual ? 2 : 1, contract_digest: snapshot.contract_digest, primary_domain: domain.id,
+    ...(manual ? {reading_domains: [...placement.reading_domains]} : {}),
     article: article ? {id: article.id, file: article.file, title: article.title,
       primary_domain: article.primary_domain, content_digest: article.content_digest} : null};
 }
 
 export function basisIsCurrent(placement, review, snapshot, historicalSnapshot = null) {
   if (!review || !hex40(review.snapshot_revision)) return false;
+  if (placement.reading_manual && !review.basis) return false;
   const current = reviewBasis(placement, snapshot);
   // Legacy records have no material basis. Derive it only from their exact,
   // retained snapshot; a missing snapshot never silently becomes current.

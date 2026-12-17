@@ -114,6 +114,19 @@ for loop in architecture["loops"]:
         resolve_entries(step)
 for context in architecture["contexts"]:
     resolve_entries(context)
+for path in architecture["reading_paths"]:
+    resolve_entries(path)
+path_ids = [path["id"] for path in architecture["reading_paths"]]
+if len(path_ids) != len(set(path_ids)):
+    raise ValueError("Duplicate reading path")
+for case, links in architecture["research_topics"].items():
+    if page_by_id[case]["primary_domain"] != "industry" or any(t not in topic_by_id for t in links):
+        raise ValueError(f"Invalid research reference: {case}")
+for domain in architecture["reading_domains"]:
+    for ref in domain["entries"]:
+        article = page_by_id[ref["article"]]
+        if "anchor" in ref and ref["anchor"] not in {h["id"] for h in article["toc"]}:
+            raise ValueError(f"Missing reading target: {ref['article']}#{ref['anchor']}")
 relations = list(registry.get("relations", []))
 strong_pairs = {frozenset((topic_by_id[r["from"]]["article"], topic_by_id[r["to"]]["article"]))
                 for r in relations if r["type"] != "related"}
@@ -138,8 +151,9 @@ if private_agent_origin:
     payload['private_agent_origin'] = private_agent_origin
 if options.agent_demo:
     import subprocess
-    from agent.proposals import contract_digest
-    source_files = {str(path.relative_to(ROOT)): path.read_text(encoding='utf-8')
+    from agent.revisions import contract_digest
+    # The validator hashes the actual before-image, including Windows line endings.
+    source_files = {path.relative_to(ROOT).as_posix(): path.read_bytes().decode('utf-8')
                     for path in sorted(CONTENT.iterdir()) if path.suffix in {'.md', '.json'}}
     payload['agent_preview'] = {
         'mode': 'simulation', 'base_commit': subprocess.check_output(
@@ -151,6 +165,7 @@ data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("<
 css = (ROOT / "assets" / "site.css").read_text(encoding="utf-8")
 css += "\n" + (ROOT / "assets" / "v02.css").read_text(encoding="utf-8")
 css += "\n" + (ROOT / "assets" / "lifecycle.css").read_text(encoding="utf-8")
+css += "\n" + (ROOT / "assets" / "reading.css").read_text(encoding="utf-8")
 js = (ROOT / "assets" / "site.js").read_text(encoding="utf-8")
 if options.agent_demo:
     css += '\n' + (ROOT / 'assets/agent-demo.css').read_text(encoding='utf-8')
@@ -212,6 +227,8 @@ for name, content in icon_assets.items():
 release = '.'.join(manifest['site']['version'].split('.')[:2])
 # Keep the shared single-file export self-contained, including its icon metadata.
 offline = page.replace(icon_links(), icon_links(inline=True), 1)
+if not options.agent_demo:
+    offline = offline.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-standalone>', 1)
 if not options.agent_demo:
     (ROOT.parent / f"Embodied_AI_Atlas_v{release}.html").write_text(offline, encoding="utf-8")
 else:

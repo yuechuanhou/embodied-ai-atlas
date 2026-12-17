@@ -37,9 +37,29 @@ function render(search) {
 const home = render('?page=home');
 assert(home.includes('The Embodied Intelligence Lifecycle'));
 assert(home.includes('Robot Execution Loop'));
-assert(home.includes('Data &amp; Learning'));
+assert(home.includes('Robot Learning'));
+assert(home.includes('集成、部署与运行诊断'));
+assert(home.includes('效果验证与改进归因'));
+const payload = JSON.parse(data[1]);
+for (const domain of payload.architecture.reading_domains) {
+  const listing = render('?view=reading&id=' + domain.id);
+  assert(listing.includes('<h1 lang="en">' + domain.en + '</h1>'), domain.id);
+  assert.equal((listing.match(/data-entry="/g) || []).length, domain.entries.length);
+  for (const {article, anchor} of domain.entries) {
+    const route = '?page=' + encodeURIComponent(article) + '&context=reading%3A' + domain.id +
+      (anchor ? '#' + encodeURIComponent(anchor) : '');
+    assert(listing.includes('data-entry="' + article + '" href="' + route.replace('&', '&amp;') + '"'), route);
+    const direct = render(route);
+    assert(direct.includes('data-return-source href="?view=reading&amp;id=' + domain.id + '"'), route);
+    assert(direct.includes('<article class="content-body">'), route);
+    if (anchor) assert(direct.includes('id="' + anchor + '"'), route);
+  }
+}
+assert(render('?page=model-architecture#flow-matching').includes('Flow Matching'));
+assert(render('?view=learning').includes('Robot Arm Kinematics'));
+assert(render('?view=research').includes('Physical Intelligence'));
 const stage = render('?view=stage&id=04');
-assert(stage.includes('Five Second-Level Topics'));
+assert(stage.includes('Key Responsibilities'));
 assert(stage.includes('Data Recipe'));
 const loop = render('?view=loop&id=learning');
 assert(loop.includes('Deploy &amp; Learn'));

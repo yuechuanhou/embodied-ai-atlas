@@ -148,6 +148,7 @@ export function search(snapshot, query, limit = 6, context = {}) {
   const focusedTopic = snapshot.topics.find(t => t.id === context.topic_id);
   const focusedArticle = context.article_id || focusedTopic?.article;
   const focusedAnchor = context.anchor || focusedTopic?.anchor || null;
+  const perspective = snapshot.architecture?.reading_domains?.find(d=>'reading:' + d.id === context.view);
   const terms = queryTerms(query);
   const hits = [];
   for (const article of snapshot.articles) {
@@ -161,7 +162,8 @@ export function search(snapshot, query, limit = 6, context = {}) {
         (has(body, term) ? (/^[a-z]/.test(term) ? 24 : 3) : 0), 0) +
         (article.id === focusedArticle && section.anchor === focusedAnchor ? 12 : 0);
       if (!score) continue;
-      hits.push(sourceFor(snapshot, article, section, topic, terms, score));
+        const inView = perspective?.entries.some(e=>e.article===article.id);
+        hits.push(sourceFor(snapshot, article, section, topic, terms, score + (inView ? 1 : 0)));
     }
   }
   const sectionArticles = new Set(hits.filter(hit => hit.anchor).map(hit => hit.article_id));
@@ -243,6 +245,18 @@ export function readingContext(value, snapshot) {
   }
   if (value.view) {
     const [kind, key] = String(value.view).split(':');
+    if (['reading','path','research'].includes(kind)) {
+      const group = (kind === 'reading' ? snapshot.architecture.reading_domains : snapshot.architecture.reading_paths)
+        ?.find(d=>d.id===key);
+      const valid = kind === 'research' ? key === 'index' && snapshot.architecture.research_topics :
+        group && Array.isArray(group.entries);
+      requireValue(valid && value.view === kind + ':' + key, 400, 'unknown_view');
+      // A removed route must not strand an open draft or invalidate the article.
+      const target = result.article_id || snapshot.topics.find(t=>t.id===result.topic_id)?.article;
+      if (!target || (kind === 'research' ? snapshot.articles.some(a=>a.id===target && a.primary_domain==='industry') :
+        group.entries.some(e=>e.article===target))) result.view = value.view;
+      return result;
+    }
     const views = {stage: snapshot.architecture.lifecycle, loop: snapshot.architecture.loops,
       context: snapshot.architecture.contexts, domain: snapshot.domains};
     requireValue(Object.hasOwn(views, kind) && views[kind]?.some(v => v.id === key) && value.view === kind + ':' + key, 400, 'unknown_view'); result.view = value.view;

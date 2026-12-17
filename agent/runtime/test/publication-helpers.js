@@ -109,7 +109,7 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
     reason: 'Private model reason must not be published', editorial_notes: 'Private editorial notes must not be published'};
   if (change.newArticle) {
     const candidateRow = await h.db.prepare('SELECT * FROM knowledge_candidates WHERE id=?').bind(candidate).first();
-    h.world.modelResponse = {...h.world.modelResponse, decision:'new_article',
+    h.world.modelResponse = {...h.world.modelResponse, decision:'new_article', reading_domains:['robotics'],
       assessment:{target_article_id:null,canonical_topic_id:null,same_topic:false,independent_topic:true,sufficient_material:true,has_increment:true,conflict:false,migration_required:false,
         compared_article_ids:comparisonArticles(h.world.snapshot,candidateRow,null).map(a=>a.id)},
       new_article:{slug:'synthetic-new-mechanism',title:'Synthetic new mechanism',summary:'A bounded synthetic mechanism.',tags:['synthetic'],
@@ -138,8 +138,15 @@ export async function publicationFixture(t, bindings = {}, change = {}) {
       h.world.snapshot.articles.push({id,file:id+'.md',title:'Synthetic new mechanism',primary_domain:article.primary_domain,
         markdown:projection.file.after_utf8,text:projection.file.after_utf8,content_digest:hash(projection.file.after_utf8),sections:[]});
       h.world.snapshot.topics.push({id,title:'Synthetic new mechanism',article:id});
-      for (const f of projection.files.filter(f=>f.path.endsWith('.json'))) h.world.snapshot.proposal_context[f.path] = f.after_utf8;
-    } else {const a = h.world.snapshot.articles.find(a => a.id === article.id); a.markdown = preview.data.preview.file.after_utf8; a.content_digest = hash(a.markdown);}
+    } else if (preview.data.preview.file.path.endsWith('.md')) {
+      const a = h.world.snapshot.articles.find(a => a.id === article.id);
+      a.markdown = preview.data.preview.file.after_utf8; a.content_digest = hash(a.markdown);
+    }
+    for (const f of preview.data.preview.files || []) {
+      if (f.path.endsWith('.json')) h.world.snapshot.proposal_context[f.path] = f.after_utf8;
+      if (f.path === 'content/architecture.json')
+        h.world.snapshot.architecture.reading_domains = JSON.parse(f.after_utf8).reading_domains;
+    }
     h.world.snapshot.revision = mergeSha;
   }, candidate, sessionId: session, owner, article, path: route, preview: preview.data, body, read,
     start: (data = body, options = {}) => h.request(route, {method: 'POST', body: data, ...options})};

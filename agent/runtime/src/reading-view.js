@@ -17,6 +17,19 @@ export function readerURL(value) {
     url.searchParams.set('atlas_reader', '1'); return url;
   } catch {return null;}
 }
+
+// The reader URL keeps a v0.4 source even when the public page still sends
+// only the article to older companions. Never pass the URL or query through.
+export function sourceContext(context, url) {
+  const result = readingContext(context);
+  if (result.view || !url) return result;
+  const params = url.searchParams;
+  const route = result.article_id && params.get('page') === result.article_id ? params.get('context') :
+    !result.article_id && params.get('view') === 'reading' ? 'reading:' + params.get('id') : null;
+  if (route && /^(?:reading:(?:math|computing|data|ai|robotics|systems-eng)|path:[a-z0-9-]{1,80}|research:index)$/.test(route))
+    result.view = route;
+  return result;
+}
 export function createReadingView({get, onContext, onLayout, getActive}) {
   const frame = get('atlas-reader'), input = get('question'), app = get('app');
   let initial = {};
@@ -28,6 +41,7 @@ export function createReadingView({get, onContext, onLayout, getActive}) {
   const labels = new Map();
   let desiredURL = readerURL(initial.reader_url || (reading.article_id ? '?page=' + encodeURIComponent(reading.article_id) + (reading.anchor ? '#' + encodeURIComponent(reading.anchor) : '') : ''));
   desiredURL ||= readerURL('');
+  reading = sourceContext(reading, desiredURL);
   const announce = text => {get('announcer').textContent = text;};
   const copy = value => ({...value});
   const current = () => copy(draftScope || reading);
@@ -96,7 +110,7 @@ export function createReadingView({get, onContext, onLayout, getActive}) {
     }
     desiredURL = url;
     if (input.value && !draftScope) draftScope = copy(reading);
-    reading = readingContext(data.context);
+    reading = sourceContext(data.context, url);
     if (typeof data.label === 'string' && data.label.length <= 300 && !/[\u0000-\u001f\u007f]/.test(data.label)) labels.set(JSON.stringify(reading),data.label);
     scope();
     if (data.type === 'ask') {
