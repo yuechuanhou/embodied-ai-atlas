@@ -1,4 +1,4 @@
-"""Check the generated offline Atlas v0.2 payload and legacy links."""
+"""Check the generated offline Atlas payload, reading views and legacy links."""
 import json, pathlib, re
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
@@ -49,7 +49,19 @@ assert set(legacy) <= {p["id"] for p in payload["pages"]}, "Historical articles 
 assert len({p['id'] for p in payload['pages']}) == len(payload['pages'])
 assert len(payload["architecture"]["lifecycle"]) == 6
 assert len(payload["architecture"]["loops"]) == 3
-assert len([x for x in payload["sections"] if not x.get("auxiliary")]) == 9
+assert {"industry", "reference"} <= {s["id"] for s in payload["sections"]}
+arch = payload["architecture"]
+assert len(arch["reading_domains"]) == 6
+for item in arch["lifecycle"] + arch["reading_domains"] + arch["reading_paths"] + [
+    topic for stage in arch["lifecycle"] for topic in stage["topics"]
+]:
+    assert re.search(r"[A-Za-z]", item.get("en", "")), f"Missing English heading for {item['id']}"
+page_by_id = {p["id"]: p for p in payload["pages"]}
+for group in arch["reading_domains"] + arch["reading_paths"]:
+    for entry in group["entries"]:
+        article = page_by_id[entry["article"]]
+        if entry.get("anchor"):
+            assert entry["anchor"] in {h["id"] for h in article["toc"]}
 assert any(x["id"] == "vio" and x["anchor"] for x in payload["topics"])
 assert any(x["article"] == "data-recipe" and x["view"] == "stage:06" and x["anchor"] for x in payload["focus"])
 assert any('id="section-1"' in p["html"] for p in payload["pages"]), "Legacy section-1 anchor absent"

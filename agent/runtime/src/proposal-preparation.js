@@ -1,4 +1,6 @@
 import {correctedParagraph, conflictSchema} from './conflicts.js';
+import {withReadingEntries} from './reading-entries.js';
+import {classifyReading} from './reading-classification.js';
 import {marked} from 'marked';
 import {ApiError, canonical, epoch, exactKeys, hex40, json, readJSONRequest, record, requireValue, sha256, text} from './common.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
@@ -15,13 +17,35 @@ const resultSchema = {type: 'object', additionalProperties: false, required: ['d
   addition_markdown: {type: 'string'}, reason: {type: 'string'}, editorial_notes: {type: 'string'},
   conflict_review: conflictSchema, assessment: assessmentSchema, new_article: newArticleSchema,
 }};
+// Old snapshots can still be reviewed without reference to v0.4-only fields.
+function responseSchema(snapshot) {
+  const domains = snapshot.architecture?.reading_domains;
+  if (!domains) return resultSchema;
+  return {...resultSchema, required: [...resultSchema.required, 'reading_domains'],
+    properties: {...resultSchema.properties, reading_domains: {type:'array', items:{type:'string', enum:domains.map(d=>d.id)}}}};
+}
+
+function readingReview(snapshot, article, placement, value) {
+  const domains = snapshot.architecture?.reading_domains;
+  if (!domains || ['industry','reference'].includes(article.primary_domain)) return {};
+  const prior = domains.filter(d=>d.entries.some(e=>e.article===article.id)).map(d=>d.id);
+  // Suggestions may add a route. Removing a curated route always requires an explicit edit.
+  const manual = placement.reading_manual === true;
+  const ids = manual ? placement.reading_domains : [...new Set([...prior, ...(value.reading_domains || [])])];
+  if (!manual && !ids.length && value.reading_domains === undefined) return {}; // historic model responses
+  requireValue(Array.isArray(ids) && ids.length && ids.every(id=>domains.some(d=>d.id===id)) &&
+    new Set(ids).size === ids.length, 409, 'invalid_reading_domains');
+  return {reading_domains:ids, previous_reading_domains:prior,
+    reading_labels:domains.map(({id,name,en})=>({id,name,en}))};
+}
+
 const current = (snapshot, sync) => snapshot && sync && !sync.error_code && !sync.lock_token && sync.checked_at >= epoch() - 60 &&
   sync.repo_head === snapshot.revision && sync.published_revision === snapshot.revision;
 const syncRow = db => db.prepare('SELECT * FROM runtime_sync WHERE id=1').first();
 
 async function verifiedContext(snapshot) {
   const files = snapshot.proposal_context;
-  requireValue(record(files) && Object.keys(files).length > 5 && Object.keys(files).length <= 30 &&
+  requireValue(record(files) && Object.keys(files).length > 5 && Object.keys(files).length <= 32 &&
     rules.every(name => text(files[name], 100000)) && text(files['content/manifest.json'], 100000), 409, 'proposal_rules_unavailable');
   const digests = {};
   for (const [name, body] of Object.entries(files)) {
@@ -56,10 +80,11 @@ export async function proposalDetail(db, owner, id, version, snapshot, sync) {
     proposal.proposal_version === row.proposal_version && proposal.proposal_id === row.proposal_id, 503, 'proposal_integrity_failed');
   const files = [];
   for (const file of proposal.file_changes) {
-    const before = review.operation === 'correct_article' ? review.before_utf8 : review.operation === 'new_article' ? review.file_bases?.find(b => b.path === file.path)?.before_utf8 : file.after_utf8.slice(0, review.before_characters);
+    const before = review.file_bases ? review.file_bases.find(b => b.path === file.path)?.before_utf8 :
+      review.operation === 'correct_article' ? review.before_utf8 : file.after_utf8.slice(0, review.before_characters);
     requireValue((before === null ? null : typeof before === 'string' ? await sha256(before) : undefined) === file.before_sha256, 503, 'proposal_integrity_failed');
     files.push({path: file.path, before_utf8: before, after_utf8: file.after_utf8,
-      addition: review.operation === 'correct_article' ? review.replacement : file.path.endsWith('.md') ? file.after_utf8.slice(before?.length || 0) : ''});
+      addition: !file.path.endsWith('.md') ? '' : review.operation === 'correct_article' ? review.replacement : file.after_utf8.slice(before?.length || 0)});
   }
   const candidate = await db.prepare('SELECT version,status,placement_json FROM knowledge_candidates WHERE id=? AND owner_id=?').bind(review.candidate_id, owner).first();
   const versionNumber=proposal.proposal_version;
@@ -72,7 +97,8 @@ export async function proposalDetail(db, owner, id, version, snapshot, sync) {
 }
 
 export async function prepareProposal({body, candidate, owner, env, snapshot, synchronize, fetchImpl}) {
-  requireValue(exactKeys(body, ['request_id', 'candidate_version', 'snapshot_revision', 'regenerate', 'release_scope']) &&
+  requireValue(exactKeys(body, ['request_id', 'candidate_version', 'snapshot_revision', 'regenerate', 'release_scope', 'reading_only']) &&
+    (body.reading_only === undefined || typeof body.reading_only === 'boolean') &&
     (body.regenerate === undefined || typeof body.regenerate === 'boolean') &&
     (body.release_scope === undefined || ['open_pr', 'merge_and_deploy'].includes(body.release_scope)) &&
     typeof body.request_id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(body.request_id) &&
@@ -95,7 +121,11 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
     JSON.parse(candidate.placement_json).material_mode === 'owner_selected' ? 'proposal_content_required' : 'proposal_evidence_required');
   let article = snapshot.articles.find(a => a.id === placement.article?.id && a.primary_domain === placement.domain?.id);
   requireValue((article && /^[a-z0-9][a-z0-9_-]*\.md$/.test(article.file)) || selection && placement.domain, 409, 'proposal_existing_article_required');
-  const attestation = JSON.parse(candidate.placement_json).review;
+  const source = JSON.parse(candidate.placement_json), attestation = source.review;
+  const readingOnly = body.reading_only === true;
+  if (readingOnly) requireValue(snapshot.architecture.reading_domains && selection && article && source.owner_edited &&
+    source.article_id === article.id && source.reading_manual === true && !['industry','reference'].includes(article.primary_domain),
+  409, 'proposal_reading_target_required');
   if (!selection) {
   const draftDigest = await sha256(canonical({title: candidate.title, markdown: candidate.draft_markdown,
     article_id: article.id, primary_domain: article.primary_domain, snapshot_revision: attestation.snapshot_revision}));
@@ -103,9 +133,13 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
     evidence.revision === attestation.snapshot_revision && evidence.metadata.candidate_version === candidate.version &&
     evidence.metadata.verification === 'owner_attested', 409, 'proposal_evidence_required');
   }
-  const config = modelConfiguration(env, 'proposal'); requireValue(config.ready, 409, 'proposal_model_required');
-  const catalog = (await db.prepare("SELECT id,title FROM knowledge_candidates WHERE owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 30").bind(owner).all()).results;
-  const input = proposalInput({files, candidate, evidence: selection ? null : evidence, selection, article, snapshot, catalog});
+  const routing = classifyReading(snapshot, candidate, source);
+  const local = readingOnly || routing.needs_review;
+  const config = modelConfiguration(env, 'proposal');
+  requireValue(local || config.ready, 409, 'proposal_model_required');
+  const catalog = local ? [] : (await db.prepare("SELECT id,title FROM knowledge_candidates WHERE owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 30").bind(owner).all()).results;
+  const input = local ? {reading_only:readingOnly, article_id:article?.id || null, reading_domains:routing.reading_domains,
+    revision:snapshot.revision, contract:snapshot.contract_digest} : proposalInput({files, candidate, evidence: selection ? null : evidence, selection, article, snapshot, catalog});
   const reuseKey = await sha256(canonical({kind: 'proposal_preparation_v2', candidate_id: candidate.id,
     candidate_version: candidate.version, release_scope: body.release_scope || 'merge_and_deploy', input, provider: config.provider, model: env.MODEL_NAME}));
   const reusable = await db.prepare("SELECT status,response_json,error_code FROM runtime_requests WHERE owner_id=? AND session_id=? AND json_extract(response_json,'$.reuse_key')=? ORDER BY rowid DESC LIMIT 1")
@@ -114,8 +148,8 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
     if (reusable.status === 'completed') return {...JSON.parse(reusable.response_json), reused: true};
     if (['pending','processing'].includes(reusable.status)) throw new ApiError(409, 'request_outcome_unknown');
   }
-  const reservation = new TextEncoder().encode(input.instructions + input.input).length + config.outputTokens + 1024;
-  requireValue(reservation <= 150000 && reservation <= config.tokenLimit, 413, 'proposal_context_too_large');
+  const reservation = local ? 0 : new TextEncoder().encode(input.instructions + input.input).length + config.outputTokens + 1024;
+  requireValue(local || (reservation <= 150000 && reservation <= config.tokenLimit), 413, 'proposal_context_too_large');
   let claim;
   try {
     claim = await db.batch([
@@ -129,36 +163,59 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
     throw new ApiError(409, 'session_busy');
   }
   try {
-    const day = new Date(now * 1000).toISOString().slice(0, 10);
-    // Pre-create zero usage so the first call obeys the same cap as subsequent calls.
-    await db.prepare('INSERT OR IGNORE INTO usage_daily(owner_id,day,calls,reserved_tokens) VALUES(?,?,0,0)').bind(owner, day).run();
-    const budget = await db.prepare('UPDATE usage_daily SET calls=calls+1,reserved_tokens=reserved_tokens+? WHERE owner_id=? AND day=? AND calls<? AND reserved_tokens+?<=? RETURNING calls')
-      .bind(reservation, owner, day, config.callLimit, reservation, config.tokenLimit).first();
-    requireValue(budget, 429, 'daily_model_budget_exceeded');
-    await db.prepare("UPDATE runtime_requests SET status='processing' WHERE id=? AND owner_id=?").bind(requestId, owner).run();
-    const response = await callMeteredModel({db, owner, requestId, day, reservation, env, config, input, fetchImpl,
-      output: {schema: resultSchema, name: 'atlas_private_proposal'}});
-    const value = response.value;
-    requireValue(exactKeys(value, ['decision', 'narrative', 'addition_markdown', 'reason', 'editorial_notes', 'assessment', 'new_article','conflict_review']) && [5,7,8].includes(Object.keys(value).length) &&
-      ['extend','correct', 'new_article', 'duplicate', 'needs_review'].includes(value.decision) && Object.hasOwn(narratives, value.narrative) &&
-      typeof value.addition_markdown === 'string' && value.addition_markdown.length <= 12000 && text(value.reason, 3000) && text(value.editorial_notes, 4000), 502, 'invalid_proposal_output');
-    const decision = decidePlacement(value, {snapshot, candidate, article, compared: comparisonArticles(snapshot, candidate, article)});
-    value.decision = decision.decision;
-    if (decision.reason) value.reason = decision.reason;
-    if (['extend','correct'].includes(value.decision)) article = decision.article;
+    let value, decision, usage = null;
+    if (routing.needs_review) {
+      value = {decision:'needs_review', reason:routing.reason, editorial_notes:''};
+      decision = {decision:value.decision, article};
+    } else if (readingOnly) {
+      // This explicit route never asks a provider to rewrite existing material.
+      value = {decision:'reading_entries', narrative:'reference', reason:'按本人选择调整阅读入口，保留文章与已有章节。', editorial_notes:''};
+      decision = {decision:value.decision, article};
+    } else {
+      const day = new Date(now * 1000).toISOString().slice(0, 10);
+      // Pre-create zero usage so the first call obeys the same cap as subsequent calls.
+      await db.prepare('INSERT OR IGNORE INTO usage_daily(owner_id,day,calls,reserved_tokens) VALUES(?,?,0,0)').bind(owner, day).run();
+      const budget = await db.prepare('UPDATE usage_daily SET calls=calls+1,reserved_tokens=reserved_tokens+? WHERE owner_id=? AND day=? AND calls<? AND reserved_tokens+?<=? RETURNING calls')
+        .bind(reservation, owner, day, config.callLimit, reservation, config.tokenLimit).first();
+      requireValue(budget, 429, 'daily_model_budget_exceeded');
+      await db.prepare("UPDATE runtime_requests SET status='processing' WHERE id=? AND owner_id=?").bind(requestId, owner).run();
+      const response = await callMeteredModel({db, owner, requestId, day, reservation, env, config, input, fetchImpl,
+        output: {schema: responseSchema(snapshot), name: 'atlas_private_proposal'}});
+      value = response.value;
+      usage = response.usage;
+      requireValue(exactKeys(value, ['decision', 'narrative', 'addition_markdown', 'reason', 'editorial_notes', 'assessment', 'new_article','conflict_review','reading_domains']) &&
+        [5,7,8].includes(Object.keys(value).filter(k=>k!=='reading_domains').length) &&
+        ['extend','correct', 'new_article', 'duplicate', 'needs_review'].includes(value.decision) && Object.hasOwn(narratives, value.narrative) &&
+        typeof value.addition_markdown === 'string' && value.addition_markdown.length <= 12000 && text(value.reason, 3000) && text(value.editorial_notes, 4000), 502, 'invalid_proposal_output');
+      if (value.reading_domains !== undefined) {
+        const ids = value.reading_domains;
+        requireValue(Array.isArray(ids) && new Set(ids).size === ids.length &&
+          ids.every(id=>snapshot.architecture.reading_domains?.some(d=>d.id===id)),502,'invalid_proposal_output');
+      }
+      decision = decidePlacement(value, {snapshot, candidate, article, compared: comparisonArticles(snapshot, candidate, article)});
+      if (snapshot.architecture.reading_domains && decision.decision === 'new_article' &&
+          placement.domain.id !== 'industry' && !source.reading_manual && !value.reading_domains?.length) {
+        decision = {decision:'needs_review',reason:'新文章尚无可确认的阅读入口，先保留私人材料。'};
+      }
+      value.decision = decision.decision;
+      if (decision.reason) value.reason = decision.reason;
+      if (['extend','correct'].includes(value.decision)) article = decision.article;
+    }
     const latest = await synchronize(env, true), sync = await syncRow(db);
     requireValue(current(latest, sync) && latest.revision === snapshot.revision && latest.contract_digest === snapshot.contract_digest, 409, 'proposal_base_changed');
     const statements = [db.prepare('INSERT INTO runtime_commit_guards(request_id,valid) SELECT ?,CASE WHEN active_request_id=? AND lease_until>=? AND EXISTS(SELECT 1 FROM knowledge_candidates WHERE id=? AND owner_id=? AND version=? AND status=\'ready\') AND EXISTS(SELECT 1 FROM knowledge_snapshots WHERE status=\'active\' AND revision=? AND contract_digest=?) AND EXISTS(SELECT 1 FROM runtime_sync WHERE id=1 AND repo_head=? AND published_revision=? AND error_code IS NULL AND lock_token IS NULL) THEN 1 ELSE 0 END FROM sessions WHERE id=? AND owner_id=?')
       .bind(requestId, requestId, epoch(), candidate.id, owner, candidate.version, snapshot.revision, snapshot.contract_digest, snapshot.revision, snapshot.revision, candidate.session_id, owner)];
-    let result = {kind: 'proposal_preparation', candidate_id: candidate.id, reuse_key: reuseKey, candidate_version: candidate.version, snapshot_revision: snapshot.revision, contract_digest: snapshot.contract_digest, model_name: env.MODEL_NAME, model_provider: config.provider, model_usage: response.usage, decision: value.decision, reason: value.reason, editorial_notes: value.editorial_notes};
+    let result = {kind: 'proposal_preparation', candidate_id: candidate.id, reuse_key: reuseKey, candidate_version: candidate.version, snapshot_revision: snapshot.revision, contract_digest: snapshot.contract_digest, model_name: env.MODEL_NAME || '', model_provider: env.MODEL_PROVIDER || '', model_usage: usage, decision: value.decision, reason: value.reason, editorial_notes: value.editorial_notes};
     if (decision.article) result.existing_article = {id: decision.article.id, title: decision.article.title};
     if (value.conflict_review && decision.article && typeof value.conflict_review.original==='string' && decision.article.markdown.includes(value.conflict_review.original)) result.conflict_review = value.conflict_review;
-    if (['extend','correct', 'new_article'].includes(value.decision)) {
+    if (['reading_entries','extend','correct','new_article'].includes(value.decision)) {
       const correcting = value.decision === 'correct';
-      if (!correcting) value.addition_markdown = knowledgeOnlyNote(value.addition_markdown);
-      checkAddition(value.addition_markdown);
-      requireValue(!value.addition_markdown.includes(candidate.id) && !value.addition_markdown.includes(candidate.session_id) &&
-        !snapshot.articles.some(a => a.markdown.normalize('NFKC').includes(value.addition_markdown.trim().normalize('NFKC'))), 502, 'proposal_duplicate_or_private_content');
+      if (!readingOnly) {
+        if (!correcting) value.addition_markdown = knowledgeOnlyNote(value.addition_markdown);
+        checkAddition(value.addition_markdown);
+        requireValue(!value.addition_markdown.includes(candidate.id) && !value.addition_markdown.includes(candidate.session_id) &&
+          !snapshot.articles.some(a => a.markdown.normalize('NFKC').includes(value.addition_markdown.trim().normalize('NFKC'))), 502, 'proposal_duplicate_or_private_content');
+      }
       const isNew = value.decision === 'new_article';
       if (isNew) requireValue(!JSON.stringify(value.new_article).includes(candidate.id) && !JSON.stringify(value.new_article).includes(candidate.session_id), 502, 'proposal_duplicate_or_private_content');
       const created = isNew ? await newArticleFiles(value.new_article, placement.domain.id, value.addition_markdown, snapshot) : null;
@@ -166,26 +223,34 @@ export async function prepareProposal({body, candidate, owner, env, snapshot, sy
       const before = isNew ? '' : article.markdown;
       requireValue(isNew || await sha256(before) === article.content_digest && before.length < 120000, 409, 'proposal_before_changed');
       // A correction is a single verified replacement against this exact before-image.
-      const after = created ? created.files[0].after_utf8 : correcting ? correctedParagraph(before,value.conflict_review.original,value.addition_markdown) : before + (before.endsWith('\n') ? '\n' : '\n\n') + value.addition_markdown.trim() + '\n';
+      const after = readingOnly ? before : created ? created.files[0].after_utf8 : correcting ? correctedParagraph(before,value.conflict_review.original,value.addition_markdown) : before + (before.endsWith('\n') ? '\n' : '\n\n') + value.addition_markdown.trim() + '\n';
       requireValue(typeof after==='string',409,'proposal_before_changed');
-      const operation = isNew ? 'new_article' : correcting ? 'correct_article' : 'extend_article';
+      const operation = readingOnly ? 'reading_entries' : isNew ? 'new_article' : correcting ? 'correct_article' : 'extend_article';
+      const reading = readingReview(snapshot, article, source, value);
+      const baseFiles = readingOnly ? [] : created ? created.files :
+        [{path:'content/' + article.file, before_utf8:before, before_sha256:await sha256(before), after_utf8:after}];
+      const changes = await withReadingEntries(baseFiles, snapshot, article.id, reading.reading_domains);
+      requireValue(changes.length, 409, 'reading_entries_unchanged');
+      const domain = snapshot.domains.find(d=>d.id===article.primary_domain);
       const version = (await db.prepare('SELECT COALESCE(MAX(proposal_version),0)+1 AS n FROM proposal_versions WHERE proposal_id=? AND owner_id=?').bind(candidate.id, owner).first()).n;
-      const review = {operation, ...(correcting ? {before_utf8:before,original:value.conflict_review.original,replacement:value.addition_markdown} : {}), candidate_id: candidate.id, candidate_version: candidate.version, article_id: article.id,
-        primary_domain: article.primary_domain, primary_domain_title: placement.domain.title, narrative: value.narrative, narrative_title: narratives[value.narrative],
+      const review = {operation, article_title:article.title, ...reading, ...(correcting && changes.length===1 ? {before_utf8:before} : {}),
+        ...(correcting ? {original:value.conflict_review.original, replacement:value.addition_markdown} : {}), candidate_id: candidate.id, candidate_version: candidate.version, article_id: article.id,
+        primary_domain: article.primary_domain, primary_domain_title: domain.name || domain.title || domain.id, narrative: value.narrative, narrative_title: readingOnly ? '仅调整阅读入口' : narratives[value.narrative],
         before_characters: before.length, source_verification: selection ? 'not_requested' : 'owner_attested', fetched_by_agent: false,
         editorial_notes: value.editorial_notes, reason: value.reason, topic_assignment: isNew ? 'derived_article' : 'unchanged', graph_changes: isNew ? 'additive' : 'none',
         ...(value.assessment ? {assessment: value.assessment} : {}),
-        ...(created ? {new_article: value.new_article, file_bases: created.files.map(f => ({path: f.path, before_utf8: f.before_utf8}))} : {}),
+        ...(created ? {new_article:value.new_article} : {}),
+        ...(readingOnly || created || changes.length > 1 ? {file_bases:changes.map(({path,before_utf8})=>({path,before_utf8}))} : {}),
         validation: 'private_draft_requires_repository_build_and_owner_review'};
       const envelope = {schema_version: 1, proposal_id: candidate.id, proposal_version: version, base_commit: snapshot.revision,
         published_revision: snapshot.revision, index_revision: snapshot.revision, contract_digest: snapshot.contract_digest,
-        candidate_ids: [candidate.id], summary: correcting ? '局部纠错 · '+article.title : isNew ? '新文章：' + article.title : '为《' + article.title + '》补充：' + candidate.title,
+        candidate_ids: [candidate.id], summary: readingOnly ? '调整阅读入口 · ' + article.title : correcting ? '局部纠错 · '+article.title : isNew ? '新文章：' + article.title : '为《' + article.title + '》补充：' + candidate.title,
         intents: [{kind: operation, target_id: article.id, reason: value.reason}],
         ...(selection ? {material_selection: selection} : {}),
         evidence: selection ? [] : [{source_id: evidence.id, kind: evidence.kind, reference: evidence.reference,
           checked_at: new Date(evidence.checked_at * 1000).toISOString().replace('.000Z', 'Z'),
           verification: evidence.kind === 'experience' ? 'owner_experience' : 'verified', visibility: 'private', supports: [evidence.metadata.supports]}],
-        file_changes: created ? created.files.map(({path, before_sha256, after_utf8}) => ({path,before_sha256,after_utf8})) : [{path: 'content/' + article.file, before_sha256: await sha256(before), after_utf8: after}],
+        file_changes: changes.map(({path,before_sha256,after_utf8})=>({path,before_sha256,after_utf8})),
         publication: {visibility: 'public', release_scope: body.release_scope || 'merge_and_deploy', review_note: canonical(review)}};
       envelope.patch_digest = await sha256(canonical(envelope));
       const encoded = canonical(envelope);

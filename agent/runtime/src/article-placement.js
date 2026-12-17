@@ -2,6 +2,7 @@ import {marked} from 'marked';
 import {canonical, exactKeys, requireValue, sha256, text} from './common.js';
 import {correctedParagraph} from './conflicts.js';
 import {search} from './knowledge.js';
+import {classifyReading} from './reading-classification.js';
 
 export const relationTypes = ['depends_on', 'part_of', 'enables', 'compares_with', 'illustrated_by', 'related'];
 const object = properties => ({type: 'object', additionalProperties: false, required: Object.keys(properties), properties});
@@ -14,22 +15,42 @@ export const newArticleSchema = {anyOf: [{type: 'null'}, object({slug: string, t
   tags: {type: 'array', items: string}, relations: {type: 'array', items: object({type: {type: 'string', enum: relationTypes}, target: string, reason: string})},
   views: {type: 'array', items: object({id: string, reason: string})}})]};
 
+// Retain unavailable IDs until the final check. An empty comparison pool and
+// a missing original have different implications for a genuinely new domain.
+function comparisonIds(snapshot, candidate, preferred, match) {
+  const hits = search(snapshot, candidate.title + ' ' + candidate.draft_markdown, 12);
+  const related = (snapshot.architecture?.reading_domains || []).filter(d => match.reading_domains.includes(d.id))
+    .flatMap(d => d.entries.map(entry => entry.article));
+  const ids = new Set([preferred?.id, match.article_id, ...match.comparison_ids, ...hits.map(h => h.article_id),
+    ...related, ...snapshot.articles.filter(a => a.primary_domain === match.primary_domain).map(a => a.id)]);
+  return [...ids].filter(Boolean).slice(0,4);
+}
+
 // Ranking selects text to compare, not the final semantic decision.
 export function comparisonArticles(snapshot, candidate, preferred) {
-  const hits = search(snapshot, candidate.title + ' ' + candidate.draft_markdown.slice(0, 1800), 12);
-  const ids = [...new Set([preferred?.id, ...hits.map(h => h.article_id),
-    ...snapshot.articles.filter(a => a.primary_domain === JSON.parse(candidate.placement_json).primary_domain).map(a => a.id)].filter(Boolean))].slice(0, 4);
-  return ids.map(id => snapshot.articles.find(a => a.id === id));
+  const match = classifyReading(snapshot, candidate, JSON.parse(candidate.placement_json));
+  return comparisonIds(snapshot, candidate, preferred, match)
+    .map(id => snapshot.articles.find(a => a.id === id)).filter(a => a?.markdown?.trim());
 }
 
 export function decidePlacement(value, {snapshot, candidate, article, compared}) {
-  const explicitCorrection=JSON.parse(candidate.placement_json).correction_requested;
+  const placement = JSON.parse(candidate.placement_json);
+  const reading = snapshot.architecture?.reading_domains?.length && classifyReading(snapshot, candidate, placement);
+  const explicitCorrection=placement.correction_requested;
+  if (reading?.needs_review) return {decision:'needs_review', article, reason:reading.reason};
+  if (reading) {
+    const required = value.decision === 'new_article' ? comparisonIds(snapshot, candidate, article, reading) : [reading.article_id].filter(Boolean);
+    if (required.some(id => !compared.some(a => a.id === id && a.markdown?.trim())))
+      return {decision:'needs_review', article, reason:'尚未读到需要比对的原文，先保留私人材料。'};
+  }
   if (explicitCorrection && !['correct','needs_review','duplicate'].includes(value.decision))
     return {decision:'needs_review',article,reason:'已保留纠错请求。请定位原句和可支持的改法，再准备替换预览。'};
   // Retain compatibility with previously supported append-only model fixtures.
   // The current provider schema always requires the explicit assessment.
   if (value.assessment === undefined) {
     requireValue(!['new_article','correct'].includes(value.decision) && (article || value.decision !== 'extend'), 502, 'invalid_placement_decision');
+    if (reading?.article_id && value.decision === 'extend' && article?.id !== reading.article_id)
+      return {decision:'needs_review', article, reason:'现有目标与正式知识位置不一致。'};
     return {decision: value.decision, article};
   }
   const a = value.assessment, keys = Object.keys(assessmentSchema.properties);
@@ -39,9 +60,16 @@ export function decidePlacement(value, {snapshot, candidate, article, compared})
     new Set(a.compared_article_ids).size === compared.length && compared.every(x => a.compared_article_ids.includes(x.id)), 502, 'invalid_placement_decision');
   const target = a.target_article_id === null ? null : snapshot.articles.find(x => x.id === a.target_article_id);
   const topic = a.canonical_topic_id === null ? null : snapshot.topics.find(x => x.id === a.canonical_topic_id);
-  requireValue((a.target_article_id === null || target) && (a.canonical_topic_id === null || topic) &&
-    (!target || compared.some(x => x.id === target.id)) && (!topic || topic.article === target?.id), 502, 'invalid_placement_decision');
+  requireValue((a.target_article_id === null || target) && (a.canonical_topic_id === null || topic), 502, 'invalid_placement_decision');
   const hold = reason => ({decision: 'needs_review', reason, article: target});
+  if (target && !compared.some(x => x.id === target.id)) return hold('未能比对目标全文，请先核对正式位置。');
+  if ((topic && topic.article !== target?.id) || (reading?.article_id && reading.article_id !== target?.id))
+    return hold('整理目标偏离已选文章或已登记的正式位置，暂不修改。');
+  if (reading && value.decision === 'new_article' && value.new_article?.title) {
+    const proposed = classifyReading(snapshot, {title:value.new_article.title});
+    if (proposed.article_id || proposed.needs_review) return hold('拟建文章与已有知识位置重合，请先核对原文。');
+  }
+  const compatible = target && (!!reading || target.primary_domain === placement.primary_domain);
   const c = value.conflict_review;
   if (c && !a.migration_required) {
     if (!target || !['keep_both','keep_original','replace','narrow','unresolved'].includes(c.outcome) ||
@@ -50,7 +78,7 @@ export function decidePlacement(value, {snapshot, candidate, article, compared})
     if (c.outcome === 'unresolved') return hold(c.reason);
     if (c.outcome === 'keep_original') return {decision:'duplicate',article:target,reason:c.reason};
     if (value.decision === 'correct' && a.same_topic && a.sufficient_material && !a.independent_topic &&
-        target.primary_domain === JSON.parse(candidate.placement_json).primary_domain &&
+        compatible &&
         correctedParagraph(target.markdown,c.original,value.addition_markdown))
       return {decision:'correct',article:target,reason:c.reason};
     if (c.outcome !== 'keep_both' || value.decision !== 'extend') return hold(c.reason);
@@ -60,8 +88,8 @@ export function decidePlacement(value, {snapshot, candidate, article, compared})
   if (!a.has_increment) return {decision: target ? 'duplicate' : 'needs_review', article: target};
   if (!a.sufficient_material) return hold('当前材料不足以构成完整知识增量，先保留私人笔记。');
   if (value.decision === 'extend') {
-    if (!target || !a.same_topic || a.independent_topic || target.primary_domain !== JSON.parse(candidate.placement_json).primary_domain)
-      return hold('追加目标与知识主题或当前分类不一致，请核对已有正式位置。');
+    if (!compatible || !a.same_topic || a.independent_topic)
+      return hold('追加目标与知识主题不一致，请核对已有正式位置。');
   } else if (value.decision === 'new_article') {
     if (a.same_topic || topic || !a.independent_topic || target)
       return hold('该知识已有正式位置或独立边界尚不明确，不能另建重复文章。');

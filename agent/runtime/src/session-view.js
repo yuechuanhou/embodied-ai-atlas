@@ -3,6 +3,7 @@ import {SITE} from './knowledge.js';
 import {organizationView} from './candidate-organization.js';
 import {reviewIsCurrent, reviewSnapshots} from './review-basis.js';
 import {selectionIsCurrent} from './candidate-selection.js';
+import {classifyReading} from './reading-classification.js';
 
 // Presentation metadata belongs to the session, never to the model's context.
 export function sessionTitle(session, firstQuestion = '') {
@@ -39,10 +40,16 @@ export function validatedSessionPatch(body) {
 
 export function candidateView(candidate, snapshot, historicalSnapshot = null, architectureSnapshot = historicalSnapshot) {
   const placement = JSON.parse(candidate.placement_json);
+  // Suggestions never rewrite a saved target, the owner's draft or its review basis.
+  const reading = snapshot?.architecture?.reading_domains?.length ? classifyReading(snapshot, candidate, placement) : null;
   const article = snapshot?.articles.find(a => a.id === placement.article_id);
   const domain = snapshot?.domains.find(d => d.id === placement.primary_domain);
   const articleLink = (a, anchor) => SITE + '?page=' + encodeURIComponent(a.id) + (anchor ? '#' + encodeURIComponent(anchor) : '');
   return {...candidate, placement_view: {
+    ...(reading ? {reading_domains: reading.reading_domains, reading_reason: reading.reason,
+      reading_labels: reading.reading_domains.map(id => snapshot.architecture.reading_domains.find(d => d.id === id)?.name || id),
+      reading_article_id: reading.article_id, reading_primary_domain: reading.primary_domain,
+      reading_manual: placement.reading_manual === true, reading_needs_review: !!reading.needs_review} : {}),
     domain: domain ? {id: domain.id, title: domain.name || domain.title || domain.id} : null,
     article: article ? {id: article.id, title: article.title, url: articleLink(article)} : null,
     // These are reference topics in the target article, not assigned candidate topics.

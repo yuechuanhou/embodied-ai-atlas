@@ -4,12 +4,37 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM,VirtualConsole}=require('jsdom');
 const html=fs.readFileSync('dist/index.html','utf8');
+const payloadPattern=/(<script id="atlas-data" type="application\/json">)([\s\S]*?)(<\/script>)/;
+const published=JSON.parse(html.match(payloadPattern)[2]);
+
+// Only scenarios that need a particular placement opt into these fixtures.
+// Other tests, including the complete navigation walk, use the built map verbatim.
+const vla={article:'model-architecture',targets:{
+  ai:{anchor:'flow-matching',topic_id:'flow-matching'},
+  robotics:{anchor:'action-representation',topic_id:'action-representation'},
+  'systems-eng':{anchor:'action-chunk-与实时执行'}
+}};
+const ikPlacement={article:'geometry-and-frames',targets:{robotics:{anchor:'ik-逆运动学',topic_id:'ik'}}};
+const recipePlacement={article:'data-recipe',targets:{data:{anchor:'数据总量不是-training-sampling-ratio'}}};
 
 function boot(path='?page=home',options={}){
   const errors=[];
   const virtualConsole=new VirtualConsole();
   virtualConsole.on('jsdomError',error=>errors.push(error.message));
-  const source=options.agentOrigin?html.replace(/(<script id="atlas-data" type="application\/json">)([\s\S]*?)(<\/script>)/,(_,open,payload,close)=>open+JSON.stringify({...JSON.parse(payload),private_agent_origin:options.agentOrigin})+close):html;
+  const version=published.site.version.split('.').slice(0,2).join('.');
+  let source=options.standalone?fs.readFileSync('../Embodied_AI_Atlas_v'+version+'.html','utf8'):html;
+  if(options.agentOrigin||options.placement)source=source.replace(payloadPattern,(_,open,json,close)=>{
+    const payload=JSON.parse(json);
+    if(options.agentOrigin)payload.private_agent_origin=options.agentOrigin;
+    if(options.placement){
+      const {article,targets}=options.placement;
+      for(const domain of payload.architecture.reading_domains){
+        domain.entries=domain.entries.filter(e=>e.article!==article);
+        if(targets[domain.id])domain.entries.push({article,reason:'Test reading goal',...targets[domain.id]});
+      }
+    }
+    return open+JSON.stringify(payload).replace(/</g,'\\u003c')+close;
+  });
   const dom=new JSDOM(source,{url:(options.file?'file:///tmp/atlas.html':'https://atlas.example/embodied-ai-atlas/')+path,runScripts:'dangerously',virtualConsole,beforeParse(w){
     let y=0;
     Object.defineProperty(w,'scrollY',{get:()=>y});
@@ -29,7 +54,7 @@ function boot(path='?page=home',options={}){
 }
 
 test('private workbench handoff carries only canonical reading IDs in a fragment',()=>{
-  const configured=JSON.parse(html.match(/<script id="atlas-data" type="application\/json">([\s\S]*?)<\/script>/)[1]).private_agent_origin;
+  const configured=published.private_agent_origin;
   assert.equal(!!boot().d.getElementById('open-private-agent'),!!configured,'A workbench link requires explicit configuration');
   const {d,w,dom}=boot('?page=sensors-and-estimation&context=stage%3A03#vio-visual-inertial-odometry',{agentOrigin:'https://agent.example.test'});
   const link=d.getElementById('open-private-agent');
@@ -123,8 +148,8 @@ test('Enter on the search input opens the selected Topic and closes the modal',(
 });
 
 test('context reading retains full article, canonical breadcrumb and heading emphasis',()=>{
-  const {d}=boot('?page=data-recipe&context=stage%3A06');
-  assert(d.querySelector('.breadcrumbs a[href="?view=domain&id=data"]'));
+  const {d}=boot('?page=data-recipe&context=stage%3A06',{placement:recipePlacement});
+  assert(d.querySelector('.breadcrumbs a[href="?view=reading&id=data"]'));
   assert(d.querySelector('.context-focus [data-return-source]'));
   assert(d.querySelector('.reading-focus').textContent.includes('一个成熟的判断框架'));
   assert(d.getElementById('一个可理解的三阶段结构'));
@@ -155,11 +180,11 @@ test('same-article typed relations contain links to both endpoints',()=>{
   assert([...relation.querySelectorAll('a')].every(x=>x.hash));
 });
 
-test('home domain shortcut goes to all nine Domains',()=>{
+test('home domain shortcut goes to the six reading domains',()=>{
   const {d,w,click}=boot();
   click('.hero-actions a[href="#domains"]');
   assert.equal(w.location.hash,'#domains');assert.equal(w.lastScrolled,'domains');
-  assert.equal(d.querySelectorAll('#domains .domain-card').length,9);
+  assert.equal(d.querySelectorAll('#domains .domain-card').length,6);
 });
 
 test('all Loop overview links have real local targets',()=>{
@@ -231,4 +256,255 @@ test('transparent shared brand mark changes to light Tiffany in dark reading mod
   assert.equal(w.getComputedStyle(mark()).backgroundColor,'rgba(0, 0, 0, 0)');
   click('#theme-button');
   assert.equal(w.getComputedStyle(mark()).color,'rgb(8, 120, 126)');
+});
+
+test('four primary views keep the learning path separate from the robot learning loop',()=>{
+  const {d,w,click}=boot();
+  assert.deepEqual([...d.querySelectorAll('.primary-nav a')].map(a=>a.search),
+    ['?page=home','?view=knowledge','?view=learning','?view=research']);
+  click('.primary-nav a[href="?view=knowledge"]');
+  const payload=JSON.parse(d.getElementById('atlas-data').textContent);
+  for(const domain of payload.architecture.reading_domains){
+    assert(d.querySelector('main a[href="?view=reading&id='+domain.id+'"]'),domain.id);
+  }
+  click('.primary-nav a[href="?view=learning"]');
+  const ik=[...d.querySelectorAll('main a')].find(a=>
+    new URL(a.href).searchParams.get('page')==='geometry-and-frames'&&decodeURIComponent(a.hash)==='#ik-逆运动学');
+  assert(ik,'Learning must offer the existing IK section');
+  w.scrollTo({top:325});ik.click();
+  assert.equal(d.querySelector('.reading-focus').id,'ik-逆运动学');
+  click('main [data-return-source]');
+  assert.equal(w.location.search,'?view=learning');
+  assert.equal(w.scrollY,325);
+  click('.primary-nav a[href="?view=research"]');
+  const linked=new Set([...d.querySelectorAll('main a')].map(a=>new URL(a.href).searchParams.get('page')));
+  const research=payload.pages.filter(p=>p.primary_domain==='industry');
+  assert(research.length>=9);
+  for(const p of research)assert(linked.has(p.id),p.id);
+  w.close();
+});
+
+function checkReadingEntry({w,d,click},domain,entry,scroll){
+  const article=published.pages.find(p=>p.id===entry.article);
+  const selector='main a[data-entry="'+entry.article+'"]';
+  const row=d.querySelector(selector);
+  assert(row,domain.id+' / '+entry.article);
+  assert.equal(row.querySelector('h2').textContent,article.title);
+  const label=entry.anchor?article.toc.find(h=>h.id===entry.anchor).title:'阅读全文';
+  assert.equal(row.querySelector('.start-at').textContent.trim(),label);
+  w.scrollTo({top:scroll});
+  w.lastScrolled=null;
+  click(selector);
+  const url=new URL(w.location.href);
+  assert.equal(url.searchParams.get('page'),entry.article);
+  assert.equal(url.searchParams.get('context'),'reading:'+domain.id);
+  if(entry.anchor){
+    assert.equal(decodeURIComponent(url.hash.slice(1)),entry.anchor);
+    assert.equal(d.querySelector('.content-body .reading-focus').id,entry.anchor);
+    assert.equal(w.lastScrolled,entry.anchor);
+  }else{
+    assert.equal(url.hash,'');
+    assert.equal(w.scrollY,0);
+    assert.equal(w.lastScrolled,null);
+    assert.equal(d.querySelector('.content-body .reading-focus'),null);
+    assert.equal(d.querySelector('.context-focus [data-toc]'),null);
+  }
+  assert.equal(d.querySelector('main h1').textContent,article.title);
+  assert.equal(d.querySelectorAll('.reading-bar [data-return-source]').length,1);
+  assert.equal(d.querySelector('.context-focus [data-return-source]'),null);
+  assert.equal(d.querySelectorAll('.article-return a').length,1);
+  const expected=d.createElement('article'),actual=d.querySelector('.content-body').cloneNode(true);
+  expected.innerHTML=article.html;
+  actual.querySelectorAll('.orbit-section-ask').forEach(button=>button.remove());
+  assert.equal(actual.textContent,expected.textContent,article.id+' must retain the entire article');
+  for(const item of article.toc)assert(d.getElementById(item.id),item.title);
+  click('main [data-return-source]');
+  assert.equal(w.location.search,'?view=reading&id='+domain.id);
+  assert.equal(w.scrollY,scroll);
+}
+
+test('each published reading entry opens the correct location, keeps the full article and restores the list',()=>{
+  const {w,d,click}=boot('?view=knowledge');
+  const domains=published.architecture.reading_domains;
+  const registry=JSON.parse(fs.readFileSync('content/architecture.json','utf8')).reading_domains;
+  assert.deepEqual(domains,registry,'A build must retain every configured reading route');
+  assert.deepEqual(domains.map(s=>s.id),['math','computing','data','ai','robotics','systems-eng']);
+  const visited=new Set();
+  for(const domain of domains){
+    const path='?view=reading&id='+domain.id;
+    click('main a[href="'+path+'"]');
+    assert.deepEqual([...d.querySelectorAll('main a[data-entry]')].map(a=>a.dataset.entry),
+      domain.entries.map(entry=>entry.article),domain.id);
+    for(const entry of domain.entries){
+      checkReadingEntry({w,d,click},domain,entry,240+visited.size*61);
+      visited.add(domain.id+':'+entry.article);
+    }
+    click('.primary-nav a[href="?view=knowledge"]');
+  }
+  assert.equal(visited.size,registry.reduce((n,d)=>n+d.entries.length,0));
+  w.close();
+});
+
+test('a whole-article entry has no implicit section, including after switching from a curated chapter',()=>{
+  const placement={article:vla.article,targets:{ai:{},robotics:vla.targets.robotics}};
+  const ui=boot('?view=reading&id=ai',{placement});
+  checkReadingEntry(ui,{id:'ai'},{article:placement.article},326);
+  ui.click('main [data-entry="model-architecture"]');
+  ui.click('[data-perspective="robotics"]');
+  assert.equal(ui.d.querySelector('.reading-focus').id,'action-representation');
+  ui.click('[data-perspective="ai"]');
+  assert.equal(ui.w.location.hash,'');
+  assert.equal(ui.d.querySelector('.reading-focus'),null);
+  assert.equal(ui.w.scrollY,0);
+  ui.w.close();
+});
+
+test('VLA switches perspectives on a single article without losing other chapters',()=>{
+  const {d,w,click}=boot('?page=model-architecture&context=reading%3Aai#flow-matching',{placement:vla});
+  const body=d.querySelector('.content-body').textContent;
+  for(const [domain,anchor] of [['robotics','action-representation'],['systems-eng','action-chunk-与实时执行'],['ai','flow-matching']]){
+    click('[data-perspective="'+domain+'"]');
+    const params=new URLSearchParams(w.location.search);
+    assert.equal(params.get('page'),'model-architecture');
+    assert.equal(params.get('context'),'reading:'+domain);
+    assert.equal(d.querySelector('.reading-focus').id,anchor);
+    assert.equal(d.querySelector('.content-body').textContent,body);
+  }
+  w.close();
+});
+
+test('search combines matching FK and IK links in one article row',()=>{
+  const {d,w,search}=boot();
+  search('FK IK');
+  const rows=[...d.querySelectorAll('#search-results .search-row')].filter(row=>
+    [...row.querySelectorAll('a')].some(a=>new URL(a.href).searchParams.get('page')==='geometry-and-frames'));
+  assert.equal(rows.length,1);
+  const destinations=[...rows[0].querySelectorAll('a')].map(a=>decodeURIComponent(a.hash));
+  assert(destinations.includes('#fk-正运动学'));
+  assert(destinations.includes('#ik-逆运动学'));
+  w.close();
+});
+
+test('new reading views retain a return URL without sending unknown view IDs to Orbit',()=>{
+  const {d,w}=boot('?page=model-architecture&context=reading%3Aai#flow-matching',{agentOrigin:'https://agent.example.test',placement:vla});
+  const link=d.getElementById('open-private-agent');
+  link.addEventListener('click',e=>e.preventDefault());
+  link.click();
+  const url=new URL(link.href);
+  assert.equal(url.origin,'https://agent.example.test');
+  assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.slice(1))),{
+    article_id:'model-architecture',anchor:'flow-matching',topic_id:'flow-matching',
+    mode:'companion',reader_url:w.location.href
+  });
+  w.close();
+});
+
+test('legacy domain links still resolve separately from same-named reading domains',()=>{
+  const {w,d}=boot('?view=domain&id=data');
+  assert(d.querySelector('main h1').textContent.includes('具身数据工程'));
+  assert(d.querySelector('main a[href*="page=data-recipe"]'));
+  w.close();
+});
+
+test('standalone export navigates in place, restores its source and never shares a file URL',()=>{
+  const {w,d,click}=boot('',{file:true,standalone:true,placement:vla});
+  click('.primary-nav a[href="?view=knowledge"]');
+  click('main a[href="?view=reading&id=ai"]');
+  w.scrollTo({top:235});click('[data-entry="model-architecture"]');
+  assert.equal(d.querySelector('.reading-focus').id,'flow-matching');
+  assert.equal(w.location.pathname,'/tmp/atlas.html');
+  assert.equal(w.location.search,'');
+  assert(!d.querySelector('[data-orbit-ask]'));
+  if(d.getElementById('open-private-agent')){
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    click('#open-private-agent');
+    const link=new URL(d.querySelector('.orbit-notice a').href);
+    assert.equal(link.protocol,'https:');
+    assert.equal(link.search+link.hash,'');
+    assert.equal(w.location.protocol,'file:');
+    d.querySelector('.orbit-notice').remove();
+  }
+  click('main [data-return-source]');
+  // Opaque file origins can block pushState. Both history and its in-memory
+  // fallback must restore the actual source list, not just change the URL.
+  assert.equal(d.querySelector('main h1').textContent,'Artificial Intelligence');
+  assert(d.querySelector('main [data-entry="model-architecture"]'));
+  assert.equal(w.scrollY,235);
+  w.close();
+});
+
+test('domain search filters other disciplines and retains the originating domain',()=>{
+  const {w,d,click,key}=boot('?view=reading&id=robotics',{placement:ikPlacement});
+  click('[data-quick-search]');
+  const input=d.getElementById('search-input');
+  input.value='逆运动学';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert(!d.querySelector('#search-results a[href*="page=company-"]'));
+  key(input,'Enter');
+  assert.equal(d.querySelector('.reading-focus').id,'ik-逆运动学');
+  click('main [data-return-source]');
+  assert.equal(w.location.search,'?view=reading&id=robotics');
+  w.close();
+});
+
+test('learning, system and domain routes point to the same IK section',()=>{
+  for(const source of ['?view=learning','?view=stage&id=03','?view=reading&id=robotics']){
+    const {w,d,click}=boot(source,source.includes('view=reading')?{placement:ikPlacement}:{});
+    const link=[...d.querySelectorAll('main a')].find(a=>decodeURIComponent(a.hash)==='#ik-逆运动学');
+    assert(link,source);
+    link.click();
+    assert.equal(new URL(w.location.href).searchParams.get('page'),'geometry-and-frames');
+    assert.equal(d.querySelector('.reading-focus').id,'ik-逆运动学');
+    click('main [data-return-source]');
+    assert.equal(w.location.search,source);
+    w.close();
+  }
+});
+
+test('research links to a specific principle and the article links back to the case',()=>{
+  const {w,d,click}=boot('?view=research');
+  click('.research-grid a[href*="page=company-pi"]');
+  click('.related-block a[href$="#flow-matching"]');
+  assert.equal(d.querySelector('.reading-focus').id,'flow-matching');
+  click('.related-block a[href*="page=company-pi"]');
+  assert.equal(new URL(w.location.href).searchParams.get('page'),'company-pi');
+  w.close();
+});
+
+test('System preserves the English hero, unframed lifecycle and quiet Chinese captions',()=>{
+  const {w,d}=boot();
+  assert.equal(d.querySelector('.home-hero h1').textContent,'Embodied AI, connected.');
+  assert.equal(d.querySelector('main > #lifecycle h2').textContent,'The Embodied Intelligence Lifecycle');
+  assert.equal(d.querySelector('main > #lifecycle + #loops h2').textContent,'Explore Core Loops');
+  assert.equal(d.querySelector('.diagram-sheet'),null);
+  const nodes=[...d.querySelectorAll('#lifecycle .life-node')];
+  assert.deepEqual(nodes.map(a=>a.querySelector('strong').textContent),
+    ['Requirements','Embodiment','Execution','Robot Learning','Integration','Evaluation']);
+  assert(nodes.every(a=>/\p{Script=Han}/u.test(a.querySelector('small').textContent)));
+  assert(d.querySelector('.crosscut-caption').textContent.includes('Verification & Validation'));
+  assert.equal(d.querySelector('.feedback-caption').textContent,'Feedback to 01–05');
+  w.close();
+});
+
+test('English view headings stay separate from authored titles and Chinese search aliases',()=>{
+  const {w,d,click,search}=boot();
+  const data=JSON.parse(d.getElementById('atlas-data').textContent);
+  for(const [view,label] of [['knowledge','Knowledge Domains'],['learning','Learning Paths'],['research','Research Index']]){
+    click('.primary-nav a[href="?view='+view+'"]');
+    assert.equal(d.querySelector('main h1').textContent,label);
+    assert.equal(d.title,label+' · Embodied AI Atlas');
+  }
+  for(const group of data.architecture.reading_domains){
+    click('.primary-nav a[href="?view=knowledge"]');
+    click('main a[href="?view=reading&id='+group.id+'"]');
+    assert.equal(d.querySelector('main h1').textContent,group.en);
+    assert(d.querySelector('.heading-row p').textContent.includes(group.name));
+  }
+  search('运动规划');
+  click('#search-results a[href="?view=stage&id=03"]');
+  assert.equal(d.querySelector('main h1').textContent,'Execution');
+  assert([...d.querySelectorAll('.stage-topic-title h3')].some(h=>h.textContent==='Motion Planning'));
+  const ik=[...d.querySelectorAll('main a')].find(a=>decodeURIComponent(a.hash)==='#ik-逆运动学');
+  ik.click();
+  assert.equal(d.querySelector('main h1').textContent,data.pages.find(p=>p.id==='geometry-and-frames').title);
+  w.close();
 });

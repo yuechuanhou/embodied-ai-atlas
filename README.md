@@ -4,15 +4,17 @@
 
 A Markdown-first, offline-capable personal knowledge atlas for robotics and Embodied AI. Knowledge grows from real technical questions, not a fixed curriculum.
 
-## v0.3
+## v0.4 reading preview
 
-The v0.2 system model remains the foundation: six Lifecycle stages, three feedback Loops, nine primary Domains and four professional Contexts. Read [ARCHITECTURE.md](ARCHITECTURE.md) for identities, relations and evolution rules.
+System, Knowledge, Learning and Research share the same articles. The system map retains six responsibilities, three feedback loops and four professional contexts. Six reading domains provide independent entry points into useful sections. See [ARCHITECTURE.md](ARCHITECTURE.md) for identities, relations and evolution rules.
 
 - A lightweight system map shows branches, Execution ↔ Learning, engineering/validation across the lifecycle, and one feedback return to the grouped Stages 01–05.
 - Desktop navigation hides completely and remembers the local preference. Mobile navigation starts closed and supports keyboard/focus management.
-- Canonical Domain breadcrumbs stay separate from contextual reading sources. Source returns and browser history restore reading position. Article contents remain available on narrow screens.
+- An article can appear in several reading domains. A sticky switcher opens each domain's starting section. Source returns and browser history restore reading position.
 - Topic relations include same-article connections and derived backlinks. Stage entries can target a specific Topic with a relevance note.
-- Search returns Article and Topic results with plain-text matching and Chinese/English heading aliases.
+- Search groups matching headings by article and recognizes Chinese and English aliases. Search from a domain to limit results to its articles.
+- The two reading examples use existing chapters. Research cases link to relevant mechanisms in both directions. Knowledge also lists uncategorized technical articles.
+- Phase 3 adds multi-domain suggestions to private Orbit notes, pasted text and uploaded documents. A single article can appear in several domains. Existing storage IDs and curated section links remain stable. See [the placement standard](ARTICLE_PLACEMENT_STANDARD.md) for the decision rules. Entry-only review requires no model call. The public site and the private Worker have separate deployment steps.
 - Tiffany-inspired accents, graphite text and cool neutral surfaces support light/dark reading. Original Markdown, article IDs and historic links are preserved.
 
 ## Build and validate
@@ -31,9 +33,9 @@ python scripts/test_agent.py
 python scripts/test_agent_changes.py
 ```
 
-Open `dist/index.html` in a browser, including offline. The build also writes `Embodied_AI_Atlas_v0.3.html` beside the repository for review/sharing. Generated output and local preview state are not committed.
+Open `dist/index.html` in a browser. The build also writes `Embodied_AI_Atlas_v0.4.html` beside the repository for offline review. Generated output and local preview state stay outside version control.
 
-The published/HTTP preview uses client-side history and scroll restoration. Direct `file:` use preserves native file navigation because browsers restrict history changes there; local preference storage may be unavailable, but theme/sidebar toggles still work for the open page.
+The published site uses client-side history and scroll restoration. The standalone file uses fragment routes with an in-memory fallback. Opening Orbit from this file requires a separate action and sends no local path or reading context.
 
 The website Logo and bookmark icons use the same transparent orbit mark, without a tile or border. `assets/icons/mark.svg` owns its geometry and the light (`#08787e`) / dark (`#9de1d9`) colors. The build derives an inline SVG symbol, its theme colors and an adaptive SVG favicon from that source. The website follows its reading theme; favicons follow the browser's preferred color scheme, independently of the page theme. Transparent light/dark PNG and multi-size ICO fallbacks and an Apple touch icon use relative, content-versioned URLs for GitHub Pages subpaths. The standalone HTML embeds its icon links.
 

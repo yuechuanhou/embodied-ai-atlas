@@ -125,7 +125,10 @@ function candidates(items) {
     card.append(node('h3', candidate.title), node('p', state + ' · v' + candidate.version, 'candidate-state'));
     const metadata = node('dl', '', 'metadata');
     function row(label, value) {metadata.append(node('dt', label)); const dd = node('dd'); dd.append(typeof value === 'string' ? document.createTextNode(value) : value); metadata.append(dd); return dd;}
-    const domain = row('Primary Domain', view.domain?.title || '尚未归类'); if (view.domain) domain.append(node('code', view.domain.id));
+    if (view.reading_domains?.length) row('阅读入口', view.reading_labels?.join(' · ') || view.reading_domains.length + ' 个领域');
+    else {
+      const domain = row('Primary Domain', view.domain?.title || '尚未归类'); if (view.domain) domain.append(node('code', view.domain.id));
+    }
     const article = row('目标文章', view.article ? safeLink(view.article.title, view.article.url) : '尚未指定'); if (view.article) article.append(node('code', view.article.id));
     const placementDetails=node('details'); placementDetails.append(node('summary','知识归属'),metadata);
     card.append(placementDetails);
@@ -155,7 +158,7 @@ function candidates(items) {
     const actions = node('div', '', 'candidate-actions'), review = node('button', '审阅整理'); review.type = 'button'; review.dataset.candidateId = candidate.id;
     review.onclick = () => candidateEditor.open(candidate.id, review);
     const download = node('a', '导出 Markdown'); download.href = '/api/candidates/' + candidate.id + '/export?version=' + candidate.version; download.download = '';
-    const canPrepare = !view.organization?.blocks_proposal && !!view.domain;
+    const canPrepare = !view.organization?.blocks_proposal && !!(view.domain || view.reading_domains?.length);
     const proposal = node('button', candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? '查看成稿' : '整理成稿'); proposal.type = 'button'; proposal.dataset.proposalCandidate = candidate.id;
     proposal.hidden = !canPrepare;
     proposal.onclick = () => candidate.status === 'ready' && (view.selection_is_current || view.review_is_current) ? proposalEditor.open(candidate, proposal) : candidateEditor.open(candidate.id, proposal);
@@ -485,10 +488,11 @@ if (innerWidth <= 760) get('app').classList.add('history-closed'); updatePanels(
 for (const button of document.querySelectorAll('[data-prompt]')) button.onclick = () => {get('question').value = button.dataset.prompt; autosize(); get('question').focus();};
 const reading = createReadingView({get, onContext: value => {context = value;}, onLayout: updatePanels, getActive: () => active});
 const proposalEditor = createProposalEditor({get, api, announce, draftVerification, isBusy: () => busy || deleting || savingSession,
+  editReadings: (id, source, articleId) => candidateEditor.open(id, source, articleId),
   onBusy: value => {proposalBusy = value; controls();}});
 const candidateEditor = createCandidateEditor({get, api, announce, isBusy: () => busy || deleting || savingSession || proposalBusy,
   onSaved: saved => {if (saved.session_id === active) {candidates(currentCandidates.map(c => c.id === saved.id ? saved : c)); controls();}},
-  onPrepare: saved => proposalEditor.open(saved, [...get('candidates').querySelectorAll('[data-proposal-candidate]')].find(b => b.dataset.proposalCandidate === saved.id), {prepare: true})});
+  onPrepare: (saved, options) => proposalEditor.open(saved, [...get('candidates').querySelectorAll('[data-proposal-candidate]')].find(b => b.dataset.proposalCandidate === saved.id), {prepare: true, ...options})});
 createDocumentImport({get,api,isBusy:()=>!ready || busy || deleting || savingSession || proposalBusy,
   onImported:async(result, close)=>{
     const data=await load(result.session_id); await list();

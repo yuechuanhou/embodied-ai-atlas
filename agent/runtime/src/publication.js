@@ -2,7 +2,7 @@ import {confirmRenewal, reviewRenewal} from './publication-renewal.js';
 import {ApiError, canonical, epoch, exactKeys, json, readJSONRequest, requireValue, sha256, uid} from './common.js';
 import {proposalDetail} from './proposal-preparation.js';
 import {candidateDetail, candidateFor} from './candidate-review.js';
-import {publicProjection, publicationFiles} from './publication-projection.js';
+import {publicProjection, verifyIndexedProjection} from './publication-projection.js';
 import {selectedMaterial} from './candidate-selection.js';
 import {createPublicationGitHub, publicationConfiguration} from './publication-github.js';
 
@@ -107,12 +107,7 @@ export function createPublication({fetchImpl = fetch, synchronize, github = crea
       const api = await github.connect(env, config);
       if (!await api.containsRevision(revision, snapshot.revision)) return {row, state: 'deployment_changed'};
     }
-    const target = snapshot.articles.find(a => 'content/' + a.file === row.input.public.file.path);
-    requireValue(target?.content_digest === row.input.public.file.after_sha256, 409, 'publication_index_mismatch');
-    for (const file of publicationFiles(row.input.public).filter(f => f.path.endsWith('.json'))) {
-      const actual = snapshot.proposal_context?.[file.path];
-      requireValue(typeof actual === 'string' && await sha256(actual) === file.after_sha256, 409, 'publication_index_mismatch');
-    }
+    await verifyIndexedProjection(row.input.public, snapshot);
     row = await save(env.DB, row, {...row.result, phase: 'indexed', published_revision: snapshot.revision}, {status: 'succeeded', milestone: 'indexed'});
     return {row, state: 'published'};
   }

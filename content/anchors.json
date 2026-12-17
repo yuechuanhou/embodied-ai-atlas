@@ -124,5 +124,113 @@
     "heading": "相机内参和外参",
     "id": "相机内参和外参",
     "aliases": []
+  },
+  {
+    "article": "training-loop",
+    "heading": "2. Behavior Cloning（BC）",
+    "id": "2-behavior-cloning-bc",
+    "aliases": []
+  },
+  {
+    "article": "training-loop",
+    "heading": "3. Action Chunking（动作块）",
+    "id": "3-action-chunking-动作块",
+    "aliases": []
+  },
+  {
+    "article": "learning-paradigms",
+    "heading": "为什么自主 Rollout 数据重要",
+    "id": "为什么自主-rollout-数据重要",
+    "aliases": []
+  },
+  {
+    "article": "robotics-stack",
+    "heading": "关键概念如何分工",
+    "id": "关键概念如何分工",
+    "aliases": []
+  },
+  {
+    "article": "robotics-stack",
+    "heading": "从机器人硬件到学习数据",
+    "id": "从机器人硬件到学习数据",
+    "aliases": []
+  },
+  {
+    "article": "data-taxonomy",
+    "heading": "先按三个维度分类",
+    "id": "先按三个维度分类",
+    "aliases": []
+  },
+  {
+    "article": "data-taxonomy",
+    "heading": "补充：遥操的控制闭环与数据采集的双重角色",
+    "id": "补充-遥操的控制闭环与数据采集的双重角色",
+    "aliases": []
+  },
+  {
+    "article": "data-pipeline",
+    "heading": "Step 3：建立 Schema",
+    "id": "step-3-建立-schema",
+    "aliases": []
+  },
+  {
+    "article": "data-pipeline",
+    "heading": "常见存储格式",
+    "id": "常见存储格式",
+    "aliases": []
+  },
+  {
+    "article": "data-pipeline",
+    "heading": "三个常见工程失误",
+    "id": "三个常见工程失误",
+    "aliases": []
+  },
+  {
+    "article": "data-comparison",
+    "heading": "横向对比",
+    "id": "横向对比",
+    "aliases": []
+  },
+  {
+    "article": "data-comparison",
+    "heading": "不同训练目标对应什么数据？",
+    "id": "不同训练目标对应什么数据",
+    "aliases": []
+  },
+  {
+    "article": "data-recipe",
+    "heading": "数据总量不是 Training Sampling Ratio",
+    "id": "数据总量不是-training-sampling-ratio",
+    "aliases": []
+  },
+  {
+    "article": "quality-evaluation",
+    "heading": "A/B 与 Ablation 的重要性",
+    "id": "a-b-与-ablation-的重要性",
+    "aliases": []
+  },
+  {
+    "article": "data-flywheel",
+    "heading": "一个 Pick & Place 例子",
+    "id": "一个-pick-place-例子",
+    "aliases": []
+  },
+  {
+    "article": "data-flywheel",
+    "heading": "完整闭环",
+    "id": "完整闭环",
+    "aliases": []
+  },
+  {
+    "article": "file-formats",
+    "heading": "SDK / API / ROS",
+    "id": "sdk-api-ros",
+    "aliases": []
+  },
+  {
+    "article": "file-formats",
+    "heading": "MCAP / rosbag",
+    "id": "mcap-rosbag",
+    "aliases": []
   }
 ]

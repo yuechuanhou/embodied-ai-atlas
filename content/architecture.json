@@ -1,8 +1,8 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "tagline": "Understand the system · Explore the mechanisms · Connect the knowledge",
   "principles": [
-    "One topic, one canonical location",
+    "Each article has one identity and can appear in multiple reading domains",
     "Lifecycle is a system map, not a waterfall workflow",
     "Views reference articles; they never duplicate their contents",
     "Context highlights relevant sections, never hides the full article",
@@ -11,32 +11,57 @@
   "lifecycle": [
     {
       "id": "01",
-      "title": "Tasks & Requirements",
-      "question": "机器人需要完成什么任务，满足什么要求？",
+      "title": "任务定义",
+      "en": "Requirements",
+      "aliases": [
+        "Tasks & Requirements"
+      ],
+      "question": "要做什么，什么结果算成功？",
+      "summary": "明确操作对象、作业环境、限制和验收条件。例如，放杯任务要求机械臂松开夹爪后，杯子仍稳定地留在托盘内。",
       "topics": [
         {
           "id": "01.1",
-          "title": "Use Cases & Task Definition",
+          "title": "任务范围",
+          "en": "Task Scope",
+          "aliases": [
+            "Use Cases & Task Definition"
+          ],
           "articles": []
         },
         {
           "id": "01.2",
-          "title": "Operational Environment",
+          "title": "作业环境",
+          "en": "Operating Environment",
+          "aliases": [
+            "Operational Environment"
+          ],
           "articles": []
         },
         {
           "id": "01.3",
-          "title": "Capabilities & Functional Requirements",
+          "title": "功能需求",
+          "en": "Functional Requirements",
+          "aliases": [
+            "Capabilities & Functional Requirements"
+          ],
           "articles": []
         },
         {
           "id": "01.4",
-          "title": "Constraints & Nonfunctional Requirements",
+          "title": "约束条件",
+          "en": "Constraints",
+          "aliases": [
+            "Constraints & Nonfunctional Requirements"
+          ],
           "articles": []
         },
         {
           "id": "01.5",
-          "title": "Acceptance Criteria & Traceability",
+          "title": "验收准则",
+          "en": "Acceptance Criteria",
+          "aliases": [
+            "Acceptance Criteria & Traceability"
+          ],
           "articles": []
         }
       ],
@@ -53,33 +78,54 @@
     },
     {
       "id": "02",
-      "title": "Robot Embodiment & Architecture",
-      "question": "怎样的物理本体与计算架构支持机器人能力？",
+      "title": "机器人本体",
+      "en": "Embodiment",
+      "aliases": [
+        "Robot Embodiment & Architecture"
+      ],
+      "question": "哪些物理和计算资源支持任务？",
+      "summary": "根据任务选择机构、驱动、传感器和计算平台。以放杯为例，先确认夹爪行程、相机视野和计算资源能否满足要求。",
       "topics": [
         {
           "id": "02.1",
-          "title": "Morphology & Mechanisms",
+          "title": "构型",
+          "en": "Morphology",
+          "aliases": [
+            "Morphology & Mechanisms"
+          ],
           "articles": [
             "robotics-stack"
           ]
         },
         {
           "id": "02.2",
-          "title": "Actuation & Mechanical Systems",
+          "title": "驱动机构",
+          "en": "Actuation",
+          "aliases": [
+            "Actuation & Mechanical Systems"
+          ],
           "articles": [
             "robotics-stack"
           ]
         },
         {
           "id": "02.3",
-          "title": "Sensors & Hardware Systems",
+          "title": "传感硬件",
+          "en": "Sensing Hardware",
+          "aliases": [
+            "Sensors & Hardware Systems"
+          ],
           "articles": [
             "sensors-and-estimation"
           ]
         },
         {
           "id": "02.4",
-          "title": "Computing & Communication Architecture",
+          "title": "计算架构",
+          "en": "Computing Architecture",
+          "aliases": [
+            "Computing & Communication Architecture"
+          ],
           "articles": [
             "robotics-stack",
             "file-formats"
@@ -87,7 +133,11 @@
         },
         {
           "id": "02.5",
-          "title": "Robot Description & System Architecture",
+          "title": "系统描述",
+          "en": "Robot Description",
+          "aliases": [
+            "Robot Description & System Architecture"
+          ],
           "articles": [
             {
               "topic": "urdf",
@@ -110,12 +160,21 @@
     },
     {
       "id": "03",
-      "title": "Perception & Action",
-      "question": "机器人如何理解环境、形成决策并执行动作？",
+      "title": "任务执行",
+      "en": "Execution",
+      "aliases": [
+        "Perception & Action"
+      ],
+      "question": "如何根据观测决定下一步动作？",
+      "summary": "定位杯子、规划运动、执行并复查。杯子滑动时，机器人可以根据新观测调整动作，无需等待下一轮训练。",
       "topics": [
         {
           "id": "03.1",
-          "title": "Perception",
+          "title": "感知",
+          "en": "Perception",
+          "aliases": [
+            "Perception"
+          ],
           "articles": [
             {
               "topic": "camera-calibration",
@@ -125,7 +184,11 @@
         },
         {
           "id": "03.2",
-          "title": "State Estimation & Localization",
+          "title": "状态估计",
+          "en": "State Estimation",
+          "aliases": [
+            "State Estimation & Localization"
+          ],
           "articles": [
             {
               "topic": "vio",
@@ -143,14 +206,22 @@
         },
         {
           "id": "03.3",
-          "title": "Task Planning & Decision-Making",
+          "title": "任务决策",
+          "en": "Decision Making",
+          "aliases": [
+            "Task Planning & Decision-Making"
+          ],
           "articles": [
             "overview"
           ]
         },
         {
           "id": "03.4",
-          "title": "Motion Planning & Manipulation",
+          "title": "运动规划",
+          "en": "Motion Planning",
+          "aliases": [
+            "Motion Planning & Manipulation"
+          ],
           "articles": [
             {
               "topic": "fk",
@@ -164,7 +235,11 @@
         },
         {
           "id": "03.5",
-          "title": "Control & Physical Interaction",
+          "title": "物理交互",
+          "en": "Physical Interaction",
+          "aliases": [
+            "Control & Physical Interaction"
+          ],
           "articles": [
             "robotics-stack",
             {
@@ -177,7 +252,7 @@
       "connections": [
         {
           "to": "04",
-          "label": "真实执行生成经验，学习策略反过来影响动作"
+          "label": "执行记录为训练和改进策略提供样本"
         },
         {
           "to": "06",
@@ -187,12 +262,21 @@
     },
     {
       "id": "04",
-      "title": "Data & Learning",
-      "question": "机器人如何从数据和经验中获得并改进能力？",
+      "title": "能力学习",
+      "en": "Robot Learning",
+      "aliases": [
+        "Data & Learning"
+      ],
+      "question": "哪些数据和方法能改变策略能力？",
+      "summary": "从反复出现的失败中筛选样本，训练候选策略。候选策略通过集成和评估后，才能替换正在运行的版本。",
       "topics": [
         {
           "id": "04.1",
-          "title": "Data Sources & Collection",
+          "title": "数据采集",
+          "en": "Data Collection",
+          "aliases": [
+            "Data Sources & Collection"
+          ],
           "articles": [
             "data-taxonomy",
             "data-comparison"
@@ -200,7 +284,11 @@
         },
         {
           "id": "04.2",
-          "title": "Data Processing & Representation",
+          "title": "数据处理",
+          "en": "Data Processing",
+          "aliases": [
+            "Data Processing & Representation"
+          ],
           "articles": [
             "data-pipeline",
             "file-formats"
@@ -208,7 +296,11 @@
         },
         {
           "id": "04.3",
-          "title": "Dataset Design & Data Recipe",
+          "title": "数据集设计",
+          "en": "Dataset Design",
+          "aliases": [
+            "Dataset Design & Data Recipe"
+          ],
           "articles": [
             "data-recipe",
             "data-comparison"
@@ -216,7 +308,11 @@
         },
         {
           "id": "04.4",
-          "title": "Model Architecture & Learning",
+          "title": "模型设计",
+          "en": "Model Design",
+          "aliases": [
+            "Model Architecture & Learning"
+          ],
           "articles": [
             "learning-paradigms",
             "model-architecture"
@@ -224,7 +320,11 @@
         },
         {
           "id": "04.5",
-          "title": "Training & Optimization",
+          "title": "训练优化",
+          "en": "Training Optimization",
+          "aliases": [
+            "Training & Optimization"
+          ],
           "articles": [
             "training-loop",
             "learning-paradigms"
@@ -234,22 +334,35 @@
       "connections": [
         {
           "to": "03",
-          "label": "训练得到的策略进入执行系统"
+          "label": "通过集成与评估的策略可用于任务执行"
         },
         {
           "to": "06",
-          "label": "实际任务结果决定下一轮数据与训练"
+          "label": "比较候选策略和现有策略在相同任务下的表现"
+        },
+        {
+          "to": "05",
+          "label": "候选策略需要接入运行系统，核对接口与时序"
         }
       ]
     },
     {
       "id": "05",
-      "title": "System Integration & Operations",
-      "question": "如何使软件、硬件与学习模型在真实系统中协同运行？",
+      "title": "集成运行",
+      "en": "Integration",
+      "aliases": [
+        "System Integration & Operations"
+      ],
+      "question": "怎样把多个组件组合成可运行的版本？",
+      "summary": "对齐接口和时序，配置、部署或回滚版本，记录运行状态。放杯位置偏移时，可核对相机和控制器的时间戳，定位故障。",
       "topics": [
         {
           "id": "05.1",
-          "title": "Software & Middleware Integration",
+          "title": "中间件集成",
+          "en": "Middleware",
+          "aliases": [
+            "Software & Middleware Integration"
+          ],
           "articles": [
             "file-formats",
             "robotics-stack"
@@ -257,7 +370,11 @@
         },
         {
           "id": "05.2",
-          "title": "Runtime & Real-Time Systems",
+          "title": "实时运行",
+          "en": "Runtime",
+          "aliases": [
+            "Runtime & Real-Time Systems"
+          ],
           "articles": [
             "robotics-stack",
             "model-architecture"
@@ -265,7 +382,11 @@
         },
         {
           "id": "05.3",
-          "title": "Synchronization & Interfaces",
+          "title": "接口同步",
+          "en": "Synchronization",
+          "aliases": [
+            "Synchronization & Interfaces"
+          ],
           "articles": [
             "data-pipeline",
             {
@@ -276,14 +397,22 @@
         },
         {
           "id": "05.4",
-          "title": "Bring-up, Configuration & Deployment",
+          "title": "部署配置",
+          "en": "Deployment",
+          "aliases": [
+            "Bring-up, Configuration & Deployment"
+          ],
           "articles": [
             "robotics-stack"
           ]
         },
         {
           "id": "05.5",
-          "title": "Observability & Troubleshooting",
+          "title": "故障诊断",
+          "en": "Diagnostics",
+          "aliases": [
+            "Observability & Troubleshooting"
+          ],
           "articles": [
             "quality-evaluation"
           ]
@@ -296,18 +425,27 @@
         },
         {
           "to": "06",
-          "label": "联调结果进入端到端验证与运行监控"
+          "label": "提供版本信息和运行记录，用于验收与现场效果评估"
         }
       ]
     },
     {
       "id": "06",
-      "title": "Evaluation, Deployment & Feedback",
-      "question": "如何证明系统满足需求并决定下一次改进？",
+      "title": "效果评估",
+      "en": "Evaluation",
+      "aliases": [
+        "Evaluation, Deployment & Feedback"
+      ],
+      "question": "表现是否达标，应该改哪里？",
+      "summary": "上线前判断版本是否满足部署条件，上线后用现场记录评估表现。把差距反馈给相应环节，改进后按相同条件复测。",
       "topics": [
         {
           "id": "06.1",
-          "title": "Verification & Validation",
+          "title": "验证与确认",
+          "en": "Verification & Validation",
+          "aliases": [
+            "Verification & Validation"
+          ],
           "articles": [
             {
               "article": "quality-evaluation",
@@ -317,7 +455,11 @@
         },
         {
           "id": "06.2",
-          "title": "Robot & Model Performance Evaluation",
+          "title": "性能评估",
+          "en": "Performance Metrics",
+          "aliases": [
+            "Robot & Model Performance Evaluation"
+          ],
           "articles": [
             {
               "article": "quality-evaluation",
@@ -327,7 +469,11 @@
         },
         {
           "id": "06.3",
-          "title": "Safety, Reliability & Performance",
+          "title": "可靠性与安全",
+          "en": "Reliability & Safety",
+          "aliases": [
+            "Safety, Reliability & Performance"
+          ],
           "articles": [
             {
               "article": "quality-evaluation",
@@ -337,14 +483,22 @@
         },
         {
           "id": "06.4",
-          "title": "Real-World Deployment & Monitoring",
+          "title": "现场表现",
+          "en": "Field Performance",
+          "aliases": [
+            "Real-World Deployment & Monitoring"
+          ],
           "articles": [
             "data-flywheel"
           ]
         },
         {
           "id": "06.5",
-          "title": "Feedback & Continuous Improvement",
+          "title": "改进归因",
+          "en": "Root Cause Analysis",
+          "aliases": [
+            "Feedback & Continuous Improvement"
+          ],
           "articles": [
             "data-flywheel",
             "data-recipe"
@@ -643,6 +797,256 @@
         "quality-evaluation",
         "data-flywheel",
         "file-formats"
+      ]
+    }
+  ],
+  "reading_paths": [
+    {
+      "id": "demonstration",
+      "title": "从示范到机器人策略",
+      "en": "From Demonstrations to Robot Policies",
+      "goal": "追踪一次遥操作，看看示范怎样影响机器人下一次抓取。",
+      "start": "从数据来源开始，熟悉采集流程可直接读模型训练。",
+      "question": "离线误差下降，真实抓取却没有改善。你会先核对哪些时间戳和动作定义？",
+      "articles": [
+        {"article": "data-taxonomy", "reason": "区分机器人看到了什么，操作员实际做了什么。"},
+        {"article": "data-pipeline", "reason": "对齐观测、动作和时间戳。"},
+        {"article": "training-loop", "reason": "看一条示范如何参与损失计算与参数更新。"},
+        {"topic": "action-representation", "reason": "检查预测动作与执行器的接口。"},
+        {"article": "quality-evaluation", "reason": "用真实任务的表现检验模型。"},
+        {"article": "data-flywheel", "reason": "把抓取失败转化为下一轮可用的样本。"}
+      ]
+    },
+    {
+      "id": "arm",
+      "title": "机械臂几何与运动学",
+      "en": "Robot Arm Kinematics",
+      "goal": "把相机中的目标位置变成机械臂的关节目标。",
+      "start": "先辨认参考系，已熟悉坐标变换可从正运动学开始。",
+      "question": "同一个抓取位姿有两组关节解。怎样比较关节限位和当前姿态，选出更合适的一组？",
+      "articles": [
+        {"topic": "coordinate-frames", "reason": "确认目标坐标相对于哪个参考系。"},
+        {"topic": "tf", "reason": "把相机观测转换到机器人基座坐标系。"},
+        {"topic": "fk", "reason": "从当前关节角算出末端位姿。"},
+        {"topic": "ik", "reason": "由目标位姿反求可行的关节角。"}
+      ]
+    }
+  ],
+  "research_topics": {
+    "company-pi": ["flow-matching", "action-representation", "reinforcement-learning"],
+    "company-nvidia": ["data-recipe", "world-model"],
+    "company-figure": ["data-taxonomy"],
+    "company-1x": ["world-model"],
+    "company-google": ["model-architecture"],
+    "company-toyota": ["diffusion-policy", "data-recipe"],
+    "company-agibot": ["world-model", "data-comparison"],
+    "company-skild": ["data-comparison"]
+  },
+  "reading_domains": [
+    {
+      "id": "math",
+      "name": "数学",
+      "en": "Mathematics",
+      "summary": "一个关系为什么成立，怎样推导？",
+      "entries": [
+        {
+          "article": "training-loop",
+          "anchor": "2-behavior-cloning-bc",
+          "reason": "动作预测偏差怎样变成损失？"
+        },
+        {
+          "article": "geometry-and-frames",
+          "anchor": "tf-tree-当前坐标变换关系",
+          "topic_id": "tf",
+          "reason": "坐标变换为什么要按顺序连乘？"
+        },
+        {
+          "article": "sensors-and-estimation",
+          "anchor": "相机内参和外参",
+          "topic_id": "camera-calibration",
+          "reason": "三维坐标如何投影到像素位置？"
+        }
+      ]
+    },
+    {
+      "id": "computing",
+      "name": "计算系统",
+      "en": "Computing Systems",
+      "summary": "一个计算过程怎样实现、通信和高效运行？",
+      "entries": [
+        {
+          "article": "data-pipeline",
+          "anchor": "常见存储格式",
+          "reason": "MCAP、Parquet 与视频各自存什么？"
+        },
+        {
+          "article": "file-formats",
+          "anchor": "sdk-api-ros",
+          "reason": "SDK、API 与 ROS 接口分别做什么？"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "name": "数据工程",
+      "en": "Data Engineering",
+      "summary": "怎样把原始记录变成可靠、可复用的数据？",
+      "entries": [
+        {
+          "article": "data-taxonomy",
+          "anchor": "先按三个维度分类",
+          "reason": "数据从哪里来、怎样分类？"
+        },
+        {
+          "article": "data-pipeline",
+          "anchor": "step-3-建立-schema",
+          "reason": "怎样组织一条训练样本？"
+        },
+        {
+          "article": "data-comparison",
+          "anchor": "横向对比",
+          "reason": "不同来源提供的动作信息有什么差别？"
+        },
+        {
+          "article": "data-recipe",
+          "anchor": "数据总量不是-training-sampling-ratio",
+          "reason": "为什么数据量不能代表训练采样比例？"
+        },
+        {
+          "article": "quality-evaluation",
+          "anchor": "数据质量的四个层级",
+          "topic_id": "data-quality",
+          "reason": "哪些因素决定数据价值？"
+        },
+        {
+          "article": "data-flywheel",
+          "anchor": "一个-pick-place-例子",
+          "reason": "怎样从失败样本中挑选新数据？"
+        },
+        {
+          "article": "file-formats",
+          "anchor": "mcap-rosbag",
+          "reason": "怎样记录和还原多模态的时间序列？"
+        }
+      ]
+    },
+    {
+      "id": "ai",
+      "name": "人工智能",
+      "en": "Artificial Intelligence",
+      "summary": "模型如何学习、表示信息和做决策？",
+      "entries": [
+        {
+          "article": "model-architecture",
+          "anchor": "flow-matching",
+          "topic_id": "flow-matching",
+          "reason": "Flow Matching 如何把简单分布映射到目标动作分布？"
+        },
+        {
+          "article": "training-loop",
+          "anchor": "2-behavior-cloning-bc",
+          "reason": "怎样从示范中学习行为克隆策略？"
+        },
+        {
+          "article": "learning-paradigms",
+          "anchor": "reinforcement-learning",
+          "topic_id": "reinforcement-learning",
+          "reason": "奖励怎样影响后续决策？"
+        },
+        {
+          "article": "data-comparison",
+          "anchor": "不同训练目标对应什么数据",
+          "reason": "不同训练目标需要什么数据？"
+        },
+        {
+          "article": "data-recipe",
+          "anchor": "一个可理解的三阶段结构",
+          "reason": "模型在不同训练阶段学什么？"
+        },
+        {
+          "article": "quality-evaluation",
+          "anchor": "a-b-与-ablation-的重要性",
+          "reason": "如何通过消融实验验证训练收益？"
+        }
+      ]
+    },
+    {
+      "id": "robotics",
+      "name": "机器人学",
+      "en": "Robotics",
+      "summary": "如何让机器人感知并作用于物理世界？",
+      "entries": [
+        {
+          "article": "model-architecture",
+          "anchor": "action-representation",
+          "topic_id": "action-representation",
+          "reason": "策略输出应使用关节角还是末端位姿？"
+        },
+        {
+          "article": "training-loop",
+          "anchor": "3-action-chunking-动作块",
+          "reason": "为什么常常只执行预测动作的一部分？"
+        },
+        {
+          "article": "learning-paradigms",
+          "anchor": "为什么自主-rollout-数据重要",
+          "reason": "机器人自己采集的失败轨迹能用来做什么？"
+        },
+        {
+          "article": "geometry-and-frames",
+          "anchor": "ik-逆运动学",
+          "topic_id": "ik",
+          "reason": "末端目标怎样反求关节角？"
+        },
+        {
+          "article": "sensors-and-estimation",
+          "anchor": "vio-visual-inertial-odometry",
+          "topic_id": "vio",
+          "reason": "为什么要把视觉和惯性测量组合起来？"
+        },
+        {
+          "article": "robotics-stack",
+          "anchor": "关键概念如何分工",
+          "reason": "传感器、坐标系和执行器如何分工？"
+        },
+        {
+          "article": "data-taxonomy",
+          "anchor": "补充-遥操的控制闭环与数据采集的双重角色",
+          "reason": "遥操怎样同时完成实时控制与数据采集？"
+        }
+      ]
+    },
+    {
+      "id": "systems-eng",
+      "name": "系统工程",
+      "en": "Systems Engineering",
+      "summary": "多个部件怎样协同，如何证明整体满足要求？",
+      "entries": [
+        {
+          "article": "model-architecture",
+          "anchor": "action-chunk-与实时执行",
+          "reason": "预测多步动作时，推理延迟怎样影响执行？"
+        },
+        {
+          "article": "robotics-stack",
+          "anchor": "从机器人硬件到学习数据",
+          "reason": "从观测到执行，错误会经过哪些接口？"
+        },
+        {
+          "article": "data-pipeline",
+          "anchor": "三个常见工程失误",
+          "reason": "采集流程中哪几类错位最容易漏掉？"
+        },
+        {
+          "article": "quality-evaluation",
+          "anchor": "训练损失下降-不等于真实成功率上升",
+          "reason": "离线损失下降，整机表现也一定更好吗？"
+        },
+        {
+          "article": "data-flywheel",
+          "anchor": "完整闭环",
+          "reason": "部署后怎样发现问题并验证新版本？"
+        }
       ]
     }
   ]

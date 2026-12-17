@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from agent.change_validation import require, validate_content_changes
+from agent.change_validation import require, validate_article_edit, validate_content_changes
 from agent.revisions import CONTRACT_FILES, canonical_bytes, contract_digest
 
 PREFIX = 'Atlas-Publication: '
@@ -18,16 +18,9 @@ FIELDS = {'schema_version', 'operation', 'base_commit', 'contract_digest',
 NEW_FIELDS = {'schema_version', 'operation', 'base_commit', 'contract_digest', 'article_id', 'files'}
 
 
-def validate_new_article(root, base, head, receipt, source, source_base, synchronized):
-    article_id, files = receipt['article_id'], receipt['files']
-    require(isinstance(article_id, str) and re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', article_id) and
-            len(article_id) <= 64 and article_id != 'home', 'Invalid new article identity')
-    require(isinstance(files, list) and 3 <= len(files) <= 5, 'Invalid new article file set')
+def receipt_changes(root, base, head, source, source_base, synchronized, files, new_path=None):
+    """Bind every file to the original public receipt and any synchronized commit."""
     names = [f['path'] for f in files]
-    markdown_path = 'content/' + article_id + '.md'
-    allowed = {markdown_path, 'content/manifest.json', 'content/anchors.json', 'content/topics.json', 'content/architecture.json'}
-    require(len(names) == len(set(names)) and set(names) <= allowed and
-            {markdown_path, 'content/manifest.json', 'content/anchors.json'} <= set(names), 'Unexpected new article paths')
     require(set(git(root, 'diff', '--name-only', '-z', base, head).decode().split('\0')[:-1]) == set(names), 'Unexpected file changes')
     if synchronized:
         require(set(git(root, 'diff', '--name-only', '-z', source_base, source).decode().split('\0')[:-1]) == set(names), 'Original paths changed')
@@ -39,13 +32,43 @@ def validate_new_article(root, base, head, receipt, source, source_base, synchro
         require(set(file) == {'path', 'before_sha256', 'after_sha256'}, 'Unexpected receipt file field')
         name = file['path']
         before = (root / name).read_bytes() if (root / name).exists() else None
-        require((before is None) == (name == markdown_path), 'Only the new article may be created')
+        require((before is None) == (name == new_path), 'Only the new article may be created')
         require((hashlib.sha256(before).hexdigest() if before is not None else None) == file['before_sha256'], 'Before-image changed')
         require(git(root, 'ls-tree', head, '--', name).decode().startswith('100644 blob '), 'Expected regular content file')
         after = git(root, 'show', head + ':' + name)
-        require(0 < len(after) <= (60_000 if name == markdown_path else 180_000) and
+        limit = 60_000 if name == new_path else (560_000 if name.endswith('.md') else 180_000)
+        require(0 < len(after) <= limit and
                 hashlib.sha256(after).hexdigest() == file['after_sha256'], 'After-image changed')
         changes.append({'path': name, 'before_sha256': file['before_sha256'], 'after_utf8': after.decode('utf-8')})
+    return changes
+
+
+def validate_reading_change(root, base, head, receipt, source, source_base, synchronized):
+    article_id, files, operation = receipt['article_id'], receipt['files'], receipt['operation']
+    manifest = json.loads((root / 'content/manifest.json').read_text(encoding='utf-8'))
+    article = next((p for p in manifest['pages'] if p['id'] == article_id), None)
+    require(article and re.fullmatch(r'[a-z0-9][a-z0-9_-]*\.md', article['file']), 'Canonical article mismatch')
+    paths = ['content/architecture.json']
+    if operation != 'reading_entries':
+        paths.insert(0, 'content/' + article['file'])
+    require(isinstance(files, list) and all(isinstance(f, dict) for f in files) and
+            [f.get('path') for f in files] == paths, 'Unexpected reading change files')
+    changes = receipt_changes(root, base, head, source, source_base, synchronized, files)
+    return validate_content_changes(changes, root=root, target=(operation, article_id), require_reading=True)
+
+
+def validate_new_article(root, base, head, receipt, source, source_base, synchronized):
+    article_id, files = receipt['article_id'], receipt['files']
+    require(isinstance(article_id, str) and re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', article_id) and
+            len(article_id) <= 64 and article_id != 'home', 'Invalid new article identity')
+    require(isinstance(files, list) and 3 <= len(files) <= 5 and
+            all(isinstance(f, dict) and isinstance(f.get('path'), str) for f in files), 'Invalid new article file set')
+    names = [f['path'] for f in files]
+    markdown_path = 'content/' + article_id + '.md'
+    allowed = {markdown_path, 'content/manifest.json', 'content/anchors.json', 'content/topics.json', 'content/architecture.json'}
+    require(len(names) == len(set(names)) and set(names) <= allowed and
+            {markdown_path, 'content/manifest.json', 'content/anchors.json'} <= set(names), 'Unexpected new article paths')
+    changes = receipt_changes(root, base, head, source, source_base, synchronized, files, markdown_path)
     changed = {f['path']: f['after_utf8'] for f in changes}
     before = {name: json.loads((root / ('content/' + name + '.json')).read_text(encoding='utf-8'))
               for name in ('manifest', 'topics', 'anchors', 'architecture')}
@@ -83,35 +106,13 @@ def validate_new_article(root, base, head, receipt, source, source_base, synchro
     require(count <= 6, 'Too many view references')
     # Shared gate additionally freezes every architecture definition, checks all
     # identities/links, and builds and renders the complete resulting website.
-    return validate_content_changes(changes, root=root)
+    return validate_content_changes(changes, root=root, target=('new_article', article_id))
 
 
 def git(root, *args):
     result = subprocess.run(['git', *args], cwd=root, capture_output=True, check=True)
     require(len(result.stdout) <= 800_000, 'Git object too large')
     return result.stdout
-
-
-def validate_paragraph_correction(before, after):
-    require(max(len(before), len(after)) < 500_000, 'Article too large')
-    old, new = (value.decode('utf-8').split('\n') for value in (before, after))
-    require(len(old) == len(new), 'Correction must retain line boundaries')
-    changed = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
-    require(len(changed) == 1, 'Exactly one paragraph must change')
-    i = changed[0]
-    require(0 < i and old.count(old[i]) == 1 and not old[i-1].strip() and
-            (i+1 == len(old) or not old[i+1].strip()), 'Expected a unique standalone paragraph')
-    for line in (old[i], new[i]):
-        require(0 < len(line) <= 2000 and line == line.strip() and
-                not re.search(r'[\x00-\x1f\x7f<>|\[\]\\\x60]', line) and
-                not re.match(r'^(?:[#>*_~!:+-]|\d+[.)]\s)', line), 'Expected plain paragraph text')
-    # Require the same paragraph to render independently in its real Markdown context.
-    import mistune
-    parse = mistune.create_markdown(renderer='ast', plugins=['table'])
-    for lines, line in ((old, old[i]), (new, new[i])):
-        standalone = parse(line)
-        require(len(standalone) == 1 and standalone[0]['type'] == 'paragraph' and
-                standalone[0] in parse('\n'.join(lines)), 'Correction is outside a prose paragraph')
 
 
 def validate_publication(*, root, base, head):
@@ -135,7 +136,9 @@ def validate_publication(*, root, base, head):
     require(isinstance(receipt, dict) and type(receipt.get('schema_version')) is int and
             ((set(receipt) == FIELDS and receipt['schema_version'] == 1 and receipt['operation'] == 'extend_article') or
              (set(receipt) == FIELDS and receipt['schema_version'] == 3 and receipt['operation'] == 'correct_article') or
-             (set(receipt) == NEW_FIELDS and receipt['schema_version'] == 2 and receipt['operation'] == 'new_article')), 'Unsupported public receipt')
+             (set(receipt) == NEW_FIELDS and receipt['schema_version'] == 2 and receipt['operation'] == 'new_article') or
+             (set(receipt) == NEW_FIELDS and receipt['schema_version'] == 4 and
+              receipt['operation'] in ('reading_entries', 'extend_article', 'correct_article'))), 'Unsupported public receipt')
     require(encoded.encode() == canonical_bytes(receipt), 'Receipt must be canonical')
     require(receipt['base_commit'] == source_base, 'Original receipt base changed')
     if synchronized:
@@ -148,6 +151,8 @@ def validate_publication(*, root, base, head):
         require(receipt['contract_digest'] == contract_digest(root), 'Base or contract changed')
     if receipt['operation'] == 'new_article':
         return validate_new_article(root, base, head, receipt, source, source_base, synchronized)
+    if receipt['schema_version'] == 4:
+        return validate_reading_change(root, base, head, receipt, source, source_base, synchronized)
     for key in ('before_sha256', 'after_sha256'):
         require(isinstance(receipt[key], str) and re.fullmatch(r'[a-f0-9]{64}', receipt[key]), 'Invalid content digest')
     name = receipt['path']
@@ -164,10 +169,7 @@ def validate_publication(*, root, base, head):
             require(git(root, 'ls-tree', earlier, '--', name) == git(root, 'ls-tree', later, '--', name), 'Synchronized article differs')
     before = (root / name).read_bytes()
     after = git(root, 'show', head + ':' + name)
-    if receipt['operation'] == 'correct_article':
-        validate_paragraph_correction(before, after)
-    else:
-        require(len(before) < 500_000 and len(before) < len(after) <= len(before) + 60_000 and after.startswith(before), 'Only a bounded exact article append is supported')
+    validate_article_edit(receipt['operation'], before, after)
     require(hashlib.sha256(before).hexdigest() == receipt['before_sha256'] and
             hashlib.sha256(after).hexdigest() == receipt['after_sha256'], 'Public content digest mismatch')
     return validate_content_changes([{'path': name, 'before_sha256': receipt['before_sha256'], 'after_utf8': after.decode('utf-8')}], root=root)

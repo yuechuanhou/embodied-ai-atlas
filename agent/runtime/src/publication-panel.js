@@ -9,8 +9,8 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
     publication_merge_revision_invalid: 'GitHub 尚未返回有效的合并版本；原任务已保留。',
     publication_merge_parents_mismatch: '合并的基线或 PR 提交不匹配；请保留原任务供核对。',
     publication_merge_tree_mismatch: '合并后的文件树与已批准版本不匹配；请保留原任务供核对。',
-    publication_merge_content_mismatch: '合并后的正文与已批准版本不匹配；请保留原任务供核对。',
-    publication_index_mismatch: '网站当前正文与该发布版本不一致，请核对文章内容。',
+    publication_merge_content_mismatch: '合并后的文件与已批准版本不匹配，请保留原任务供核对。',
+    publication_index_mismatch: '网站知识索引与该发布版本不一致，请核对文章及阅读入口。',
     publication_branch_sync_required: '请先同步原 PR，再审阅并授权。', publication_renewal_unavailable: '此任务暂时无法重新授权，请核对原 PR 状态。', publication_review_required: '请确认这一版正文可以公开放入网站。', publication_basis_changed: '依据已变化，请同步并重新准备提案。',
     proposal_workflow_content: '此版本正文包含私人整理或发布流程说明，请返回重新整理后审阅。',
     publication_scope_changed: '拟公开内容已变化，请重新打开审阅。', publication_reconcile_required: '请先核对已有任务，避免重复创建。',
@@ -28,7 +28,7 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
       const meta = node('details'); meta.append(node('summary', '拟公开的 PR 与提交信息'));
       meta.append(node('p', '仓库：' + p.repository), node('p', '分支：' + p.branch), node('p', 'PR 标题：' + p.title),
         node('pre', p.body, 'proposal-diff'), node('pre', p.commit_message, 'proposal-diff'));
-      root.append(meta, node('p', '上方「完整修改后文件」就是拟公开的正文。创建公开分支或提交时正文即可能被访问；CI 失败也不意味着仍然私有。', 'publication-disclosure'));
+      root.append(meta, node('p', '拟公开范围见上方文件变更。创建公开分支或提交后，其他人即可访问这些变更，即使 CI 失败也可能已公开。', 'publication-disclosure'));
     }
     const pr = state?.pr;
     if (pr && /^https:\/\/github\.com\/yuechuanhou\/embodied-ai-atlas\/pull\/[1-9]\d*$/.test(pr.url)) {
@@ -72,7 +72,9 @@ export function createPublicationPanel({api, onBusy, announce, onScopeChanged}) 
         finally {busy = false; onBusy(false); render();}
       }; actions.append(scope);
     }
-    root.append(actions, node('p', auto ? '确认后将这一版正文放入网站；系统自动检查、合并和发布。私人笔记与整理备注保持私有。' : '点击即表示你已审阅并允许以上内容公开；本次只创建 PR，用于测试，不会自动合并。', 'muted'));
+    const scope = detail.review.operation === 'reading_entries' ? '仅更新这篇文章的阅读入口，正文不变' :
+      detail.review.reading_domains ? '一并更新正文和已审阅的阅读入口' : '将这一版正文放入网站';
+    root.append(actions, node('p', auto ? '确认后系统会自动检查、合并和发布，' + scope + '。私人笔记和整理备注保持私有。' : '点击即表示你已审阅并允许以上内容公开。本次只创建 PR 用于测试，不会自动合并。', 'muted'));
     if (state?.error_code && (state.error_code !== state.status || !errors[state.status])) root.append(node('p', errors[state.error_code] || '阶段尚未完成：' + state.error_code, 'dialog-error'));
   }
   function schedule(ticket) {

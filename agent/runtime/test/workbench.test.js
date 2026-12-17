@@ -293,7 +293,10 @@ test('private candidate editor saves structured placement, renders safe preview 
   d.getElementById('candidate-title').value = 'Owner <draft>'; d.getElementById('candidate-body').value = '**Private revision**\n\n<script>alert(1)</script>';
   d.getElementById('candidate-body').dispatchEvent(new ui.dom.window.Event('input', {bubbles: true}));
   assert(d.querySelector('#candidate-preview strong')); assert.equal(d.querySelector('#candidate-preview script'), null);
-  d.getElementById('candidate-domain').value = 'foundations'; d.getElementById('candidate-domain').dispatchEvent(new ui.dom.window.Event('change'));
+  assert(d.getElementById('candidate-primary').hidden);
+  assert.equal(d.querySelectorAll('#candidate-reading-options button').length,6);
+  const math = d.querySelector('#candidate-readings [data-reading-id="math"]');
+  if (math.getAttribute('aria-pressed') === 'false') math.click();
   ui.save();
   await until(() => !d.getElementById('candidate-dialog').open);
   assert.equal(d.querySelector('.candidate h3').textContent, 'Owner <draft>'); assert.match(d.querySelector('.candidate-state').textContent, /整理中.*v2/);
@@ -301,6 +304,7 @@ test('private candidate editor saves structured placement, renders safe preview 
   assert.equal(d.activeElement.dataset.candidateId, d.querySelector('.candidate-actions button').dataset.candidateId);
   assert.equal(d.querySelector('.candidate h3 img'), null); assert.equal(ui.h.world.modelCalls.length, 0);
   const restored = await open(t, ui.h); assert.equal(restored.d.querySelector('.candidate h3').textContent, 'Owner <draft>');
+  assert.match(restored.d.querySelector('.candidate .metadata').textContent, /数学/);
   assert.match(restored.d.querySelector('.candidate').textContent, /后续模型草稿不会自动覆盖/); assert.deepEqual(ui.errors, []);
 });
 

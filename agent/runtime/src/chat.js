@@ -44,8 +44,12 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
         .bind(requestId + ':user', sessionId, sequence, body.message, canonical({reading_context: context, selected_text: selected, revision: snapshot.revision}), now),
     ]);
     const {sources, connections} = learningRetrieval(snapshot, body.message, context), config = modelConfiguration(env);
-    const catalog = (await db.prepare("SELECT id,title,placement_json FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND status!='dismissed' ORDER BY updated_at DESC LIMIT 12")
-      .bind(sessionId, ownerId).all()).results;
+    // Keep imported documents, source drafts and private review notes out of ordinary chat context.
+    const catalog = (await db.prepare("SELECT id,title,placement_json FROM knowledge_candidates WHERE session_id=? AND owner_id=? AND status!='dismissed' AND json_type(placement_json,'$.document_source') IS NULL ORDER BY updated_at DESC LIMIT 12")
+      .bind(sessionId, ownerId).all()).results.map(({id, title, placement_json}) => {
+        const {article_id, primary_domain, owner_edited} = JSON.parse(placement_json);
+        return {id, title, placement_json: {article_id, primary_domain, owner_edited: owner_edited === true}};
+      });
     let result, modelUsage = null, contextUsage = null, mode = 'retrieval';
     let query=verificationQuery(body.message);
     if (query!==null && (!query || /^(?:一下)?(?:这个|这条|此处|上面|刚才|这点)(?:的)?(?:分歧|冲突|说法|问题|结论)?[。！!]?$/u.test(query))) {
@@ -105,7 +109,8 @@ export async function sendMessage({body, sessionId, ownerId, env, snapshot, fres
       candidateId = prior?.id || uid();
       // Owner edits and reviews are never silently rewritten by later learning
       // turns. The original draft remains available for explicit Owner review.
-      if (!prior || JSON.parse(prior.placement_json).owner_edited !== true && !['ready', 'dismissed'].includes(prior.status)) {
+      const stored = prior && JSON.parse(prior.placement_json);
+      if (!prior || !stored.document_source && stored.owner_edited !== true && !['ready', 'dismissed'].includes(prior.status)) {
       statements.push(db.prepare("INSERT INTO knowledge_candidates(id,owner_id,session_id,title,dedup_key,status,evidence_status,draft_markdown,placement_json,source_revision,created_at,updated_at) VALUES(?,?,?,?,?,'researching','insufficient',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,draft_markdown=excluded.draft_markdown,placement_json=excluded.placement_json,source_revision=excluded.source_revision,version=version+1,updated_at=excluded.updated_at")
         .bind(candidateId, ownerId, sessionId, candidate.title, prior?.dedup_key || dedup, knowledgeOnlyNote(candidate.markdown),
           canonical({article_id: candidate.article_id, primary_domain: candidate.primary_domain, unverified: true, ...(direct ? {correction_requested:true, owner_edited:true} : {}),

@@ -1174,6 +1174,27 @@ html:not([data-reading-mode=research]) .message.assistant>.message-avatar {posit
 .candidate-dialog textarea {resize:vertical;line-height:1.65}
 .candidate-field-grid {display:grid;grid-template-columns:1fr 1fr;gap:16px;min-width:0}
 .candidate-field-grid>div {min-width:0}
+.candidate-field-grid.reading-targets {grid-template-columns:1fr}
+#candidate-readings {margin:18px 0 0;border:0;padding:0;min-width:0}
+#candidate-readings legend {font-size:14px;font-weight:600;padding:0;margin-bottom:7px}
+.reading-options {display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.reading-options button,.reading-options span {
+  display:inline-flex;align-items:center;gap:5px;font-size:14px;line-height:1.5;border:1px solid var(--line);padding:6px 11px;border-radius:8px
+}
+.reading-options button::before {content:"+";color:var(--muted)}
+.reading-options button[aria-pressed=true]::before {content:"✓";color:currentColor}
+.reading-options button[aria-pressed=true],.reading-options span.added {border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.reading-options span.removed {color:var(--muted);border-style:dashed}
+#candidate-reading-hint {margin:8px 0 0;font-size:13px}
+#candidate-reading-target,.proposal-edit-entries,#candidate-reading-only {background:var(--paper-2);color:var(--accent);overflow-wrap:anywhere}
+#candidate-reading-target {margin-top:6px}
+.proposal-edit-entries {margin:10px 0;display:block}
+.proposal-dialog .reading-options span {font-size:13px;padding:4px 9px}
+.proposal-dialog .reading-recap {margin:18px 0}
+.reading-recap h3 {margin:4px 0 8px;font-size:20px;overflow-wrap:anywhere}
+.reading-recap p {margin:7px 0;font-size:14px}
+.reading-recap .reading-operation {font-weight:600;color:var(--accent)}
+.reading-recap .reading-options {margin:12px 0}
 .candidate-preview {margin-top:12px;border:1px solid var(--line);border-radius:9px;padding:10px 14px}
 .candidate-preview summary {cursor:pointer;font-size:14px;color:var(--muted)}
 .candidate-preview .message-content {margin-top:16px;overflow-wrap:anywhere}
@@ -1206,6 +1227,12 @@ html:not([data-reading-mode=research]) .message.assistant>.message-avatar {posit
 @media(max-width:600px) {
   .candidate-dialog {width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:18px}
   .candidate-field-grid {grid-template-columns:1fr;gap:0}
+  #candidate-reading-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .reading-options button {justify-content:center;min-height:40px}
+  .proposal-tools {font-size:14px;gap:8px}
+  .proposal-tools a {font-size:13px}
+  .proposal-dialog summary {overflow-wrap:anywhere}
+  .reading-recap h3 {text-wrap:balance}
   .proposal-dialog {width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:18px}
 }
 @media(prefers-reduced-motion:reduce) {
