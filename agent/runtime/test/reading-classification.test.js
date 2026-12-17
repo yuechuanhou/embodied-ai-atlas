@@ -138,11 +138,28 @@ test('registered targets are compared across storage domains and cannot be bypas
 test('model comparison gets every definition, full canonical text and source order without private import metadata', async () => {
   const [candidate] = await imported('Flow Matching\n\n补充案例。','md');
   const files = Object.fromEntries(Object.entries(snapshot.proposal_context).map(([name, body])=>[name,body.replaceAll('\r\n','\n')]));
-  const {input} = proposalInput({files,candidate,snapshot,catalog:[]});
+  const {input,instructions} = proposalInput({files,candidate,snapshot,catalog:[]});
+  for (const heading of ['判断顺序','新建条件','阅读入口与正式位置','判定示例'])
+    assert(instructions.includes('## '+heading));
+  assert(!instructions.includes('## 输出与执行'));
   const payload = JSON.parse(input);
   assert.equal(payload.reading_definitions.length,6);
   assert.equal(payload.suggested_topic,'flow-matching');
   assert.deepEqual(payload.document_part,{part:1,total:1});
   assert(!input.includes('private-file.md'));
   assert.equal(payload.comparison_articles[0].markdown,snapshot.articles.find(a=>a.id==='model-architecture').markdown);
+});
+
+test('only legacy snapshots can omit the canonical reading placement section', () => {
+  const files = Object.fromEntries(Object.entries(snapshot.proposal_context).map(([name,body])=>[name,body.replaceAll('\r\n','\n')]));
+  const path = 'ARTICLE_PLACEMENT_STANDARD.md';
+  files[path] = files[path].replace(/\n## 阅读入口与正式位置\n[\s\S]*?(?=\n## )/, '');
+  const args = {files,candidate:material('VIO'),snapshot,catalog:[]};
+  assert.throws(() => proposalInput(args), {code:'proposal_rules_unavailable'});
+  const legacy = structuredClone(snapshot);
+  delete legacy.architecture.reading_domains;
+  const {instructions,input} = proposalInput({...args,snapshot:legacy});
+  assert(instructions.includes('## 判断顺序'));
+  assert(!instructions.includes('## 阅读入口与正式位置'));
+  assert.equal(JSON.parse(input).reading_definitions,undefined);
 });
